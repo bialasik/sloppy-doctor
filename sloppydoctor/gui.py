@@ -26,6 +26,7 @@ MAC = sys.platform == "darwin"
 FAMILY, MONO, BIGGER = ("Helvetica Neue", "Menlo", 3) if MAC else ("Segoe UI", "Consolas", 0)
 MOD, MOD_NAME = ("Command", "Cmd") if MAC else ("Control", "Ctrl")
 RIGHT_BUTTONS = (2, 3) if MAC else (3,)
+ROOM = 0 if MAC else 6           # buttons on macOS are roomy enough by themselves
 DEMO = "Demo (simulated disk)"
 IMAGE_LABEL = "IMG file"
 LOST, RETIRED = 4, 5
@@ -504,8 +505,16 @@ class App:
     def _build(self):
         bar = ttk.Frame(self.root, padding=(10, 10, 10, 4))
         bar.pack(fill="x")
+        # Packed first, so that a narrow screen never hides them.
+        self.reset_button = ttk.Button(bar, text=tr("Reset"), command=self.reset)
+        self.reset_button.pack(side="right")
+        self.language_box = ttk.Combobox(bar, state="readonly", width=8,
+                                         values=list(LANGUAGES.values()))
+        self.language_box.set(LANGUAGES[language()])
+        self.language_box.pack(side="right", padx=(0, 8))
+        self.language_box.bind("<<ComboboxSelected>>", lambda _e: self.change_language())
         ttk.Label(bar, text=tr("Drive:")).pack(side="left")
-        self.drive_box = ttk.Combobox(bar, state="readonly", width=28)
+        self.drive_box = ttk.Combobox(bar, state="readonly", width=20 if MAC else 28)
         self.drive_box.pack(side="left", padx=(4, 2))
         ttk.Button(bar, text="⟳", width=3, command=self.refresh_drives).pack(side="left")
         ttk.Label(bar, text=tr("Format:")).pack(side="left", padx=(14, 0))
@@ -519,13 +528,6 @@ class App:
         self.thorough = tk.BooleanVar()
         ttk.Checkbutton(bar, text=tr("Thorough scan (3× slower)"), variable=self.thorough
                         ).pack(side="left", padx=(14, 0))
-        self.reset_button = ttk.Button(bar, text=tr("Reset"), command=self.reset)
-        self.reset_button.pack(side="right")
-        self.language_box = ttk.Combobox(bar, state="readonly", width=8,
-                                         values=list(LANGUAGES.values()))
-        self.language_box.set(LANGUAGES[language()])
-        self.language_box.pack(side="right", padx=(0, 8))
-        self.language_box.bind("<<ComboboxSelected>>", lambda _e: self.change_language())
 
         actions = ttk.Frame(self.root, padding=(10, 2, 10, 8))
         actions.pack(fill="x")
@@ -539,7 +541,7 @@ class App:
                 ("format", tr("Format FAT…"), self.start_format),
                 ("stop", tr("Stop"), self.stop)):
             button = ttk.Button(actions, text=text, command=command)
-            button.pack(side="right" if key == "stop" else "left", padx=(0, 6), ipadx=6, ipady=2)
+            button.pack(side="right" if key == "stop" else "left", padx=(0, 6), ipadx=ROOM, ipady=2)
             self.buttons[key] = button
         self.menu = tk.Menu(self.root, tearoff=False)
         self.menu.add_command(label=tr("Read disk to IMG…"), command=self.read_to_image)
@@ -550,7 +552,7 @@ class App:
         self.menu.add_separator()
         self.menu.add_command(label=tr("Extract files…"), command=self.extract_files)
         ttk.Menubutton(actions, text=tr("IMG and files"), menu=self.menu
-                       ).pack(side="left", padx=(12, 0), ipadx=6, ipady=2)
+                       ).pack(side="left", padx=(6 if MAC else 12, 0), ipadx=ROOM, ipady=2)
 
         footer = ttk.Frame(self.root, padding=(10, 4, 10, 8))
         footer.pack(side="bottom", fill="x")
@@ -1729,7 +1731,8 @@ def self_test(report: str):
             if app.busy:
                 app.root.after(100, check)
                 return
-            Path(report).write_text(app.headline["text"] + "\n", "utf-8")
+            Path(report).write_text(f"{app.headline['text']}\nMinimum window: {app.root.minsize()}, "
+                                    f"screen: {app.root.winfo_screenwidth()}\n", "utf-8")
             app.root.after(5000, app.root.destroy)
         check()
         app.root.mainloop()

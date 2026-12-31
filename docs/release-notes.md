@@ -1,4 +1,4 @@
-First public version of Sloppy Doctor: scan, rescue, repair and format PC floppy disks in a USB drive.
+First version of Sloppy Doctor: scan, rescue, repair, format and copy (raw IMG) PC floppy disks in a USB drive.
 
 | System | File |
 |---|---|

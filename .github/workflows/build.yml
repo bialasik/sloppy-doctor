@@ -30,7 +30,7 @@ jobs:
         shell: bash
         run: |
           timeout 60 dist/SloppyDoctor-windows.exe --self-test result.txt
-          grep "Bad sectors: 14" result.txt
+          cat result.txt; grep -q "Bad sectors: 14" result.txt
       - uses: actions/upload-artifact@v4
         with:
           name: SloppyDoctor-windows
@@ -71,7 +71,7 @@ jobs:
           sleep 5
           screencapture -x screen.png || true
           wait $!
-          grep "Bad sectors: 14" result.txt
+          cat result.txt; grep -q "Bad sectors: 14" result.txt
       - run: ditto -c -k --keepParent "dist/Sloppy Doctor.app" SloppyDoctor-macos.zip
       - uses: actions/upload-artifact@v4
         with:
