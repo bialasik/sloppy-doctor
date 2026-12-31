@@ -19,6 +19,7 @@ jobs:
         with:
           python-version: "3.13"
       - run: python -m unittest discover -s tests -t . -v
+        timeout-minutes: 3
       - run: pip install pyinstaller==6.*
       - name: Build
         run: >
@@ -45,6 +46,7 @@ jobs:
         with:
           python-version: "3.13"
       - run: python -m unittest discover -s tests -t . -v
+        timeout-minutes: 3
       - run: pip install pyinstaller==6.*
       - name: Build
         run: |
@@ -63,9 +65,13 @@ jobs:
           codesign --verify --deep --strict "$app"
           lipo -archs "$app/Contents/MacOS/Sloppy Doctor"
       - name: Start it once
+        timeout-minutes: 2
         run: |
           "dist/Sloppy Doctor.app/Contents/MacOS/Sloppy Doctor" --self-test result.txt &
-          sleep 5; screencapture -x screen.png || true; wait $!; grep "Bad sectors: 14" result.txt
+          sleep 5
+          screencapture -x screen.png || true
+          wait $!
+          grep "Bad sectors: 14" result.txt
       - run: ditto -c -k --keepParent "dist/Sloppy Doctor.app" SloppyDoctor-macos.zip
       - uses: actions/upload-artifact@v4
         with:

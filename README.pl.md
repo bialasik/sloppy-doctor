@@ -30,7 +30,7 @@ z prawdziwą stacją.
      nieodczytanych sektorów przepada.
 4. Po naprawie program sprawdza dyskietkę i otwiera porównanie.
 
-Ważne dane najpierw uratuj (krok 2) i zapisz przez „Pliki i obrazy → Wyodrębnij pliki”, a dopiero potem naprawiaj.
+Ważne dane najpierw uratuj (krok 2) i zapisz przez „IMG i pliki → Wyodrębnij pliki”, a dopiero potem naprawiaj.
 
 | Stan | Znaczenie |
 |---|---|
@@ -56,6 +56,18 @@ przesuwa. Na Macu zamiast Ctrl używaj Cmd.
   `AA`/`00`/`55`/`FF`. To łagodniejszy tryb siłowy dla całej dyskietki.
 
 Późniejsze formatowanie narzędziem systemowym usuwa ten podział.
+
+## Pliki IMG
+
+Menu **IMG i pliki** obsługuje surowe obrazy sektorów (`.img`, `.ima`), takie jakich używają emulatory:
+
+- **Odczytaj dyskietkę do IMG** skanuje dyskietkę i zapisuje wszystkie sektory, bez względu na system plików.
+  Nieczytelne sektory wypełnia zerami i podaje ich liczbę.
+- **Nagraj IMG na dyskietkę** kopiuje obraz, w razie potrzeby najpierw formatuje, a potem porównuje wynik z plikiem.
+- **Otwórz IMG** pokazuje obraz tak jak zeskanowaną dyskietkę, więc możesz obejrzeć i wyodrębnić pliki.
+- **Zapisz ten skan jako IMG** zapisuje skan z ekranu, np. po „Ratuj dane”.
+
+Surowy obraz nie ma nagłówka, więc plik musi mieć dokładnie 1 474 560, 737 280 albo 1 228 800 bajtów.
 
 ## Co warto wiedzieć
 

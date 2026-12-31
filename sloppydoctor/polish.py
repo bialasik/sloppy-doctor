@@ -72,9 +72,9 @@ POLISH = {
     "This drive cannot format single tracks, so that step was skipped.":
         "Ta stacja nie obsługuje formatowania pojedynczych ścieżek, więc ten krok pominięto.",
     "{0}\n\nWork was interrupted while restoring track {1}/{2}. Its contents are safe in the scan "
-    "saved before the repair: use \"Write image to disk\".":
+    "saved before the repair: use \"Write IMG to disk\".":
         "{0}\n\nPraca przerwana w trakcie odtwarzania ścieżki {1}/{2}. Jej treść jest bezpieczna "
-        "w zapisanym stanie „przed naprawą”: użyj „Nagraj obraz na dyskietkę”.",
+        "w zapisanym stanie „przed naprawą”: użyj „Nagraj IMG na dyskietkę”.",
     "Formatting one track on this drive also erases others. The whole disk was rewritten from the "
     "saved copy, and further formatting was turned off.":
         "Stacja przy formatowaniu jednej ścieżki kasuje także inne. Całą dyskietkę zapisano "
@@ -85,9 +85,9 @@ POLISH = {
     "This drive cannot format single tracks, so only writes were used.":
         "Ta stacja nie formatuje pojedynczych ścieżek, więc użyto samych zapisów.",
     "{0}\n\nWork was interrupted while track {1} held test patterns. Its contents are safe in the "
-    "scan saved before the repair: use \"Write image to disk\".":
+    "scan saved before the repair: use \"Write IMG to disk\".":
         "{0}\n\nPraca przerwana, gdy na ścieżce {1} były wzory testowe. Jej treść jest bezpieczna "
-        "w zapisanym stanie „przed naprawą”: użyj „Nagraj obraz na dyskietkę”.",
+        "w zapisanym stanie „przed naprawą”: użyj „Nagraj IMG na dyskietkę”.",
     "Repairing cylinder {0}, side {1}": "Naprawiam cylinder {0}, stronę {1}",
     "Track {0}/{1} was not formatted: it holds sectors whose contents were not recovered, and "
     "formatting would erase them for good.":
@@ -183,6 +183,7 @@ POLISH = {
     "INCOMPLETE_FILES.txt": "NIEPELNE_PLIKI.txt",
     "INCOMPLETE_FILES ({0}).txt": "NIEPELNE_PLIKI ({0}).txt",
     "Demo (simulated disk)": "Demo (symulowana dyskietka)",
+    "IMG file": "Plik IMG",
     "good": "dobre",
     "bad": "uszkodzone",
     "not read": "nieczytane",
@@ -213,10 +214,12 @@ POLISH = {
     "Force mode…": "Tryb siłowy…",
     "Format FAT…": "Formatuj FAT…",
     "Stop": "Zatrzymaj",
+    "Read disk to IMG…": "Odczytaj dyskietkę do IMG…",
+    "Write IMG to disk…": "Nagraj IMG na dyskietkę…",
+    "Open IMG…": "Otwórz IMG…",
+    "Save this scan as IMG…": "Zapisz ten skan jako IMG…",
     "Extract files…": "Wyodrębnij pliki…",
-    "Save image…": "Zapisz obraz…",
-    "Write image to disk…": "Nagraj obraz na dyskietkę…",
-    "Files and images": "Pliki i obrazy",
+    "IMG and files": "IMG i pliki",
     "Log": "Dziennik",
     "Disk status": "Stan nośnika",
     "All good sectors": "Wszystkie dobre sektory",
@@ -230,6 +233,11 @@ POLISH = {
     "Grid": "Siatka",
     "Disk": "Dyskietka",
     "View:": "Widok:",
+    "Selecting: click, {0}+click, drag, Shift+drag (whole tracks). With {0} or Shift from a "
+    "selected spot: deselects. The mouse wheel zooms the disk, the right button moves it.":
+        "Zaznaczanie: klik, {0}+klik, przeciągnięcie, Shift+przeciągnięcie (całe ścieżki). Z {0} "
+        "lub Shift od zaznaczonego miejsca: odznacza. Kółko myszy powiększa krążek, prawy "
+        "przycisk przesuwa.",
     "Sector": "Sektor",
     "Cylinder / side / no.": "Cylinder / strona / nr",
     "Status": "Stan",
@@ -239,11 +247,6 @@ POLISH = {
     "Bad sectors": "Złe sektory",
     "File": "Plik",
     "Files": "Pliki",
-    "Selecting: click, {0}+click, drag, Shift+drag (whole tracks). With {0} or Shift from a "
-    "selected spot: deselects. The mouse wheel zooms the disk, the right button moves it.":
-        "Zaznaczanie: klik, {0}+klik, przeciągnięcie, Shift+przeciągnięcie (całe ścieżki). Z {0} "
-        "lub Shift od zaznaczonego miejsca: odznacza. Kółko myszy powiększa krążek, prawy "
-        "przycisk przesuwa.",
     "Before / after": "Porównanie przed / po",
     "Before:": "Przed:",
     "After:": "Po:",
@@ -285,6 +288,7 @@ POLISH = {
     "Bad sectors: {0}, weak: {1}.": "Uszkodzone sektory: {0}, słabe: {1}.",
     "Everything was read, but weak sectors: {0}. They are worth refreshing.":
         "Wszystko odczytane, ale słabe sektory: {0}. Warto je odświeżyć.",
+    "Opened from an IMG file.": "Otwarto z pliku IMG.",
     "The disk reads without errors.": "Nośnik czyta się bez błędów.",
     " No readable FAT12 file system.": " Brak czytelnego systemu plików FAT12.",
     " Files: {0}, incomplete: {1}.": " Pliki: {0}, w tym niepełne: {1}.",
@@ -456,14 +460,17 @@ POLISH = {
         "\nNiepełne: {0}. Brakujące miejsca wypełniono zerami, a lista jest w pliku "
         "NIEPELNE_PLIKI.txt.",
     "Extracted to {0}. {1}": "Wyodrębniono do {0}. {1}",
-    "Save disk image": "Zapisz obraz dyskietki",
-    "Disk image": "Obraz dyskietki",
+    "Raw disk image": "Surowy obraz dyskietki",
+    "This file is not a complete 720 KB, 1.2 MB or 1.44 MB disk image.":
+        "Ten plik nie jest pełnym obrazem dyskietki 720 KB, 1,2 MB ani 1,44 MB.",
+    "Where should the image be saved?": "Gdzie zapisać obraz?",
+    "Open IMG": "Otwórz IMG",
+    "Image file: {0}": "Plik obrazu: {0}",
+    "Image opened: {0}": "Otwarto obraz: {0}",
     " Unreadable sectors filled with zeros: {0}.": " Nieczytelne sektory wypełnione zerami: {0}.",
     "Image saved: {0}.{1}": "Zapisano obraz {0}.{1}",
     "Image saved.{0}": "Obraz zapisany.{0}",
     "Choose an image to write": "Wybierz obraz do nagrania",
-    "This file is not a complete 720 KB, 1.2 MB or 1.44 MB disk image.":
-        "Ten plik nie jest pełnym obrazem dyskietki 720 KB, 1,2 MB ani 1,44 MB.",
     "Everything on the disk in drive {0} will be replaced with the image {1} ({2}).\n\nFormat the "
     "disk first?\n\nYes: format and write (new or damaged disk)\nNo: write only\nCancel: do "
     "nothing":

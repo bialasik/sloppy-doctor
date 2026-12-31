@@ -1,7 +1,12 @@
+import tempfile
+import time
 import tkinter as tk
 import unittest
+from pathlib import Path
+from unittest import mock
 
-from sloppydoctor.drive import DD720, HD144
+from sloppydoctor import gui, i18n, store
+from sloppydoctor.drive import DD720, HD144, SECTOR, SimDrive
 from sloppydoctor.engine import BAD, OK, Scan
 from sloppydoctor.gui import DiskMap
 
@@ -103,6 +108,72 @@ class DiskMapTest(unittest.TestCase):
         self.map._press(Event(*self.map.middle(HD144.lba(10, 1, 6))))
         self.map._drag(Event(*self.map.middle(HD144.lba(9, 1, 4))))
         self.assertEqual(self.map.marked, {HD144.lba(c, 1, s) for c in (9, 10) for s in (4, 5, 6)})
+
+
+class AppTest(unittest.TestCase):
+    """The whole window with a simulated drive."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        self.addCleanup(i18n.set_language, "en")
+        for patch in (mock.patch.object(store, "HISTORY", self.folder / "history"),
+                      mock.patch.object(gui, "messagebox"), mock.patch.object(gui, "filedialog")):
+            patch.start()
+            self.addCleanup(patch.stop)
+        try:
+            self.app = gui.start()
+        except tk.TclError as e:
+            raise unittest.SkipTest(str(e))
+        self.addCleanup(self.app.root.destroy)
+        self.app.drive_box.set(gui.DEMO)
+        self.app.demo = gui.demo_drive(0.0)
+
+    def wait(self):
+        deadline = time.monotonic() + 60
+        while self.app.busy and time.monotonic() < deadline:
+            self.app.root.update()
+            time.sleep(0.01)
+        self.assertFalse(self.app.busy)
+
+    def test_disk_to_img_and_back(self):
+        app, path = self.app, self.folder / "copy.img"
+        original = bytes(app.demo.image)
+        gui.filedialog.asksaveasfilename.return_value = str(path)
+        app.read_to_image()
+        self.wait()
+        saved, missing = path.read_bytes(), app.scan.unreadable
+        self.assertEqual(len(missing), 14)
+        for lba in range(HD144.total):
+            expected = bytes(SECTOR) if lba in missing else original[lba * SECTOR:(lba + 1) * SECTOR]
+            self.assertEqual(saved[lba * SECTOR:(lba + 1) * SECTOR], expected, lba)
+
+        path.write_bytes(original)
+        gui.filedialog.askopenfilename.return_value = str(path)
+        app.open_image()
+        self.assertEqual(len(app.files.get_children()), 8)
+        app.demo = SimDrive(bytes(len(original)), HD144)
+        gui.messagebox.askyesnocancel.return_value = True
+        app.start_write()
+        self.wait()
+        self.assertEqual(bytes(app.demo.image), original)
+
+        path.write_bytes(b"too short")
+        app.open_image()
+        gui.messagebox.showerror.assert_called_once()
+
+    def test_language_switch_keeps_the_scan(self):
+        app = self.app
+        app.start_scan()
+        self.wait()
+        scan = app.scan
+        app.map.mark([4, 2300])
+        app.language_box.current(1)
+        app.change_language()
+        self.assertEqual(app.headline["text"][:19], "Uszkodzone sektory:")
+        self.assertEqual((app.scan, app.map.marked), (scan, {4, 2300}))
+        self.assertEqual((store.HISTORY / "language.txt").read_text("utf-8"), "pl")
 
 
 if __name__ == "__main__":

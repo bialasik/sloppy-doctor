@@ -345,7 +345,7 @@ class RepairTest(unittest.TestCase):
                 repair(drive, before, Options())
             except DriveError as e:
                 messages.append(str(e))
-        self.assertTrue(any("Write image" in m for m in messages))
+        self.assertTrue(any("Write IMG" in m for m in messages))
 
     def test_random_damage_never_corrupts_silently(self):
         for seed in range(25):

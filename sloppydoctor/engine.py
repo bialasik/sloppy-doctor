@@ -555,7 +555,7 @@ class _Repairer:
         except DriveError as e:
             raise DriveError(
                 tr("{0}\n\nWork was interrupted while restoring track {1}/{2}. Its contents are "
-                   "safe in the scan saved before the repair: use \"Write image to disk\".",
+                   "safe in the scan saved before the repair: use \"Write IMG to disk\".",
                    e, track // self.geo.heads, track % self.geo.heads)) from e
         return failed
 
@@ -649,7 +649,7 @@ class _Repairer:
         except DriveError as e:
             raise DriveError(
                 tr("{0}\n\nWork was interrupted while track {1} held test patterns. Its contents "
-                   "are safe in the scan saved before the repair: use \"Write image to disk\".",
+                   "are safe in the scan saved before the repair: use \"Write IMG to disk\".",
                    e, name)
             ) from e
         finally:

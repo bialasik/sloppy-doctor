@@ -27,6 +27,7 @@ FAMILY, MONO, BIGGER = ("Helvetica Neue", "Menlo", 3) if MAC else ("Segoe UI", "
 MOD, MOD_NAME = ("Command", "Cmd") if MAC else ("Control", "Ctrl")
 RIGHT_BUTTONS = (2, 3) if MAC else (3,)
 DEMO = "Demo (simulated disk)"
+IMAGE_LABEL = "IMG file"
 LOST, RETIRED = 4, 5
 # state -> (color, glyph on the map, name). The glyph repeats the meaning of the color.
 LOOK = {
@@ -541,11 +542,14 @@ class App:
             button.pack(side="right" if key == "stop" else "left", padx=(0, 6), ipadx=6, ipady=2)
             self.buttons[key] = button
         self.menu = tk.Menu(self.root, tearoff=False)
-        self.menu.add_command(label=tr("Extract files…"), command=self.extract_files)
-        self.menu.add_command(label=tr("Save image…"), command=self.save_image)
+        self.menu.add_command(label=tr("Read disk to IMG…"), command=self.read_to_image)
+        self.menu.add_command(label=tr("Write IMG to disk…"), command=self.start_write)
         self.menu.add_separator()
-        self.menu.add_command(label=tr("Write image to disk…"), command=self.start_write)
-        ttk.Menubutton(actions, text=tr("Files and images"), menu=self.menu
+        self.menu.add_command(label=tr("Open IMG…"), command=self.open_image)
+        self.menu.add_command(label=tr("Save this scan as IMG…"), command=self.save_image)
+        self.menu.add_separator()
+        self.menu.add_command(label=tr("Extract files…"), command=self.extract_files)
+        ttk.Menubutton(actions, text=tr("IMG and files"), menu=self.menu
                        ).pack(side="left", padx=(12, 0), ipadx=6, ipady=2)
 
         footer = ttk.Frame(self.root, padding=(10, 4, 10, 8))
@@ -746,7 +750,8 @@ class App:
         damaged = ready and self.scan.complete and bool(self.scan.having(BAD, WEAK))
         allowed = {"scan": not self.busy, "stop": self.busy, "repair": damaged, "force": damaged,
                    "rescue": ready and bool(self.scan.having(BAD))}
-        for index, on in ((0, ready and self.volume is not None), (1, ready), (3, not self.busy)):
+        for index, on in ((0, not self.busy), (1, not self.busy), (3, not self.busy), (4, ready),
+                          (6, ready and self.volume is not None)):
             self.menu.entryconfigure(index, state="normal" if on else "disabled")
         picked = len(self.selected_problems()) if ready and self.scan.complete else 0
         forced = len(self.selected_problems(True)) if ready and self.scan.complete else 0
@@ -894,7 +899,8 @@ class App:
 
     # ---- scan
 
-    def start_scan(self):
+    def start_scan(self, target: Path | None = None):
+        """Scans the disk and, with `target`, also saves its raw image there."""
         choice, forced, tries = self.drive_box.get(), self.chosen_geometry(), self.tries()
         passes = 3 if self.thorough.get() else 1
 
@@ -915,7 +921,9 @@ class App:
 
         def done(scan):
             self._scanned(scan)
-            if scan.complete and not scan.having(OK, WEAK) and messagebox.askyesno(
+            if target and scan.complete and scan.having(OK, WEAK):
+                self._write_image_file(target)
+            elif scan.complete and not scan.having(OK, WEAK) and messagebox.askyesno(
                     APP, tr("The drive found no PC sectors on this disk. It is unformatted, "
                             "demagnetized or from another system (such as an Amiga, a C64 or an "
                             "old Mac).\n\nFormat it from scratch as FAT?")):
@@ -972,6 +980,8 @@ class App:
         elif weak:
             text = tr("Everything was read, but weak sectors: {0}. They are worth refreshing.",
                       weak)
+        elif scan.label == IMAGE_LABEL:
+            text = tr("Opened from an IMG file.")
         else:
             text = tr("The disk reads without errors.")
         if self.volume is None:
@@ -1531,13 +1541,51 @@ class App:
         self.log(tr("Extracted to {0}. {1}", folder, text))
         messagebox.showinfo(APP, text)
 
-    def save_image(self):
-        path = filedialog.asksaveasfilename(title=tr("Save disk image"), defaultextension=".img",
-                                            filetypes=[(tr("Disk image"), "*.img *.ima")])
-        if not path:
-            return
+    def _ask_image(self, dialog, title: str, **options) -> Path | None:
+        path = dialog(title=title, filetypes=[(tr("Raw disk image"), "*.img *.ima")], **options)
+        return Path(path) if path else None
+
+    def _load_image(self, path: Path) -> tuple[bytes, Geometry] | None:
+        """A raw image has no header, so its size alone tells the disk format."""
         try:
-            Path(path).write_bytes(self.scan.data)
+            size = path.stat().st_size
+            geo = next((g for g in FORMATS if g.total * SECTOR == size), None)
+            if geo:
+                return path.read_bytes(), geo
+        except OSError as e:
+            messagebox.showerror(APP, str(e))
+            return None
+        messagebox.showerror(APP, tr("This file is not a complete 720 KB, 1.2 MB or 1.44 MB "
+                                     "disk image."))
+        return None
+
+    def read_to_image(self):
+        path = self._ask_image(filedialog.asksaveasfilename, tr("Where should the image be saved?"),
+                               defaultextension=".img")
+        if path:
+            self.start_scan(path)
+
+    def open_image(self):
+        """Shows an image file as if it were a scanned disk; no drive is needed."""
+        path = self._ask_image(filedialog.askopenfilename, tr("Open IMG"))
+        loaded = self._load_image(path) if path else None
+        if loaded:
+            image, geo = loaded
+            self.show_scan(Scan(geo, IMAGE_LABEL, source=path.name, data=bytearray(image),
+                                status=bytearray([OK]) * geo.total))
+            self.tabs.select(0)
+            self.status.configure(text=tr("Image file: {0}", path))
+            self.log(tr("Image opened: {0}", path))
+
+    def save_image(self):
+        path = self._ask_image(filedialog.asksaveasfilename, tr("Where should the image be saved?"),
+                               defaultextension=".img")
+        if path:
+            self._write_image_file(path)
+
+    def _write_image_file(self, path: Path):
+        try:
+            path.write_bytes(self.scan.data)
         except OSError as e:
             messagebox.showerror(APP, str(e))
             return
@@ -1547,27 +1595,18 @@ class App:
         messagebox.showinfo(APP, tr("Image saved.{0}", note))
 
     def start_write(self):
-        path = filedialog.askopenfilename(
-            title=tr("Choose an image to write"), filetypes=[(tr("Disk image"), "*.img *.ima")],
-            initialdir=store.HISTORY if store.HISTORY.exists() else None)
-        if not path:
+        path = self._ask_image(filedialog.askopenfilename, tr("Choose an image to write"),
+                               initialdir=store.HISTORY if store.HISTORY.exists() else None)
+        loaded = self._load_image(path) if path else None
+        if not loaded:
             return
-        try:
-            image = Path(path).read_bytes()
-        except OSError as e:
-            messagebox.showerror(APP, str(e))
-            return
-        geo = next((g for g in FORMATS if g.total * SECTOR == len(image)), None)
-        if geo is None:
-            messagebox.showerror(APP, tr("This file is not a complete 720 KB, 1.2 MB or 1.44 MB "
-                                         "disk image."))
-            return
+        image, geo = loaded
         choice, tries = self.drive_box.get(), self.tries()
         answer = messagebox.askyesnocancel(
             APP, tr("Everything on the disk in drive {0} will be replaced with the image {1} "
                     "({2}).\n\nFormat the disk first?\n\nYes: format and write (new or damaged "
                     "disk)\nNo: write only\nCancel: do nothing",
-                    choice, Path(path).name, geo.name), icon="warning", default="cancel")
+                    choice, path.name, geo.name), icon="warning", default="cancel")
         if answer is None:
             return
 

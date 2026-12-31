@@ -14,6 +14,7 @@ before and after.
 - **Force mode** keeps rewriting worn sectors until they hold data again.
 - **Format as FAT12** using only the sectors you select, so the system ignores the damaged rest.
 - **Compare** any two scans of a disk.
+- **Raw IMG files:** read a disk to an image, write an image to a disk, or open one without a disk.
 
 It handles 1.44 MB, 720 KB and 1.2 MB PC disks. The interface is in English and Polish.
 
@@ -63,7 +64,7 @@ an administrator password whenever the program opens the disk. Reports are welco
      track is restored from the copy, but the old contents of the unread sectors are lost.
 4. After a repair the program checks the disk and opens the before / after comparison.
 
-If the data matters, rescue it first (step 2) and save it with *Files and images → Extract files*. Repair the
+If the data matters, rescue it first (step 2) and save it with *IMG and files → Extract files*. Repair the
 disk only after that.
 
 ### What the states mean
@@ -96,6 +97,20 @@ the right button moves the picture. On a Mac use <kbd>Cmd</kbd> instead of <kbd>
   `AA` / `00` / `55` / `FF` patterns. It is a gentler force mode for the whole disk.
 
 Formatting the disk with your system's own tool later removes the selection.
+
+## IMG files
+
+The **IMG and files** menu works with raw sector images (`.img`, `.ima`), the kind that emulators and most
+floppy tools use:
+
+- **Read disk to IMG** scans the disk and saves every sector, whatever file system it holds. Sectors that could
+  not be read are filled with zeros, and the program tells you how many there are.
+- **Write IMG to disk** copies an image to the disk, formats it first if you want, and compares the result with
+  the file.
+- **Open IMG** shows an image as if it were a scanned disk, so you can look at its files and extract them.
+- **Save this scan as IMG** saves the scan on the screen, for example after *Rescue data*.
+
+A raw image has no header, so the file must be exactly 1,474,560, 737,280 or 1,228,800 bytes long.
 
 ## Good to know
 
