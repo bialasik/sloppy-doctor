@@ -1,0 +1,95 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m unittest discover -s tests -t . -v
+      - run: pip install pyinstaller==6.*
+      - name: Build
+        run: >
+          pyinstaller --onefile --windowed --paths . --noconfirm --name SloppyDoctor-windows
+          --icon assets/icon.ico --add-data "sloppydoctor/icons;sloppydoctor/icons"
+          sloppydoctor/__main__.py
+      - name: Start it once
+        shell: bash
+        run: timeout 60 dist/SloppyDoctor-windows.exe --self-test result.txt && grep "Bad sectors: 14" result.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SloppyDoctor-windows
+          path: dist/SloppyDoctor-windows.exe
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m unittest discover -s tests -t . -v
+      - run: pip install pyinstaller==6.*
+      - name: Build
+        run: |
+          pyinstaller --windowed --paths . --noconfirm --name "Sloppy Doctor" --target-arch universal2 \
+            --osx-bundle-identifier io.github.bialasik.sloppydoctor \
+            --icon assets/icon.icns --add-data "sloppydoctor/icons:sloppydoctor/icons" \
+            sloppydoctor/__main__.py
+          app="dist/Sloppy Doctor.app"
+          version=$(python -c "import sloppydoctor; print(sloppydoctor.__version__)")
+          plist="$app/Contents/Info.plist"
+          plutil -replace CFBundleShortVersionString -string "$version" "$plist"
+          plutil -replace NSRequiresAquaSystemAppearance -bool true "$plist"
+          plutil -replace NSRemovableVolumesUsageDescription -string \
+            "Sloppy Doctor reads and repairs floppy disks." "$plist"
+          codesign --force --deep --sign - "$app"
+          codesign --verify --deep --strict "$app"
+          lipo -archs "$app/Contents/MacOS/Sloppy Doctor"
+      - name: Start it once
+        run: |
+          "dist/Sloppy Doctor.app/Contents/MacOS/Sloppy Doctor" --self-test result.txt &
+          sleep 5; screencapture -x screen.png || true; wait $!; grep "Bad sectors: 14" result.txt
+      - run: ditto -c -k --keepParent "dist/Sloppy Doctor.app" SloppyDoctor-macos.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SloppyDoctor-macos
+          path: SloppyDoctor-macos.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-screenshot
+          path: screen.png
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: SloppyDoctor-*
+          merge-multiple: true
+      - run: >
+          gh release create "$GITHUB_REF_NAME" SloppyDoctor-windows.exe SloppyDoctor-macos.zip
+          --title "Sloppy Doctor ${GITHUB_REF_NAME#v}" --notes-file docs/release-notes.md
+        env:
+          GH_TOKEN: ${{ github.token }}

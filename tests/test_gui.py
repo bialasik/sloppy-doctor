@@ -1,0 +1,109 @@
+import tkinter as tk
+import unittest
+
+from sloppydoctor.drive import DD720, HD144
+from sloppydoctor.engine import BAD, OK, Scan
+from sloppydoctor.gui import DiskMap
+
+
+class Event:
+    def __init__(self, x, y, delta=0):
+        self.x, self.y, self.delta = x, y, delta
+
+
+class DiskMapTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        try:
+            cls.root = tk.Tk()
+        except tk.TclError as e:
+            raise unittest.SkipTest(str(e))
+        cls.root.geometry("1200x620+20+20")
+        cls.map = DiskMap(cls.root, on_pick=lambda _lba: None)
+        cls.map.pack(fill="both", expand=True)
+        cls.root.update()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.root.destroy()
+
+    def show(self, geo, view):
+        self.map.show(Scan(geo))
+        self.map.set_view(view)
+
+    def test_every_sector_is_found_under_the_mouse(self):
+        for geo in (HD144, DD720):
+            for view in ("disk", "grid"):
+                self.show(geo, view)
+                for lba in range(geo.total):
+                    self.assertEqual(self.map._at(Event(*self.map.middle(lba))), lba, (view, lba))
+
+    def test_shift_and_ctrl_drag(self):
+        self.show(HD144, "grid")
+        at = lambda c, h, s: Event(*self.map.middle(HD144.lba(c, h, s)))    # noqa: E731
+        self.map._press(at(10, 0, 5), add=True, whole=True)
+        self.map._drag(at(12, 0, 9), whole=True)
+        self.assertEqual(self.map.marked, {HD144.lba(c, 0, s) for c in (10, 11, 12)
+                                           for s in range(1, 19)})
+        self.map._press(at(11, 0, 1), add=True)
+        self.map._drag(at(12, 0, 18))
+        self.assertEqual(self.map.marked, {HD144.lba(10, 0, s) for s in range(1, 19)})
+
+    def test_zoom_keeps_the_point_under_the_mouse(self):
+        self.show(HD144, "disk")
+        x, y = self.map.middle(1234)
+        for delta in (120, 120, 120, -120):
+            self.map._wheel(Event(x, y, delta))
+        self.assertGreater(self.map.zoom, 1.5)
+        self.assertEqual(self.map._at(Event(x, y)), 1234)
+        self.map.redraw()
+        for lba in range(0, HD144.total, 37):
+            self.assertEqual(self.map._at(Event(*self.map.middle(lba))), lba)
+        for _ in range(9):
+            self.map._wheel(Event(x, y, -120))
+        self.assertEqual((self.map.zoom, self.map.shift), (1.0, (0.0, 0.0)))
+
+    def test_physical_orientation(self):
+        self.show(HD144, "disk")
+        for head, direction in ((0, 1), (1, -1)):
+            cx, cy = self.map._polar(head, 0, 0)
+            first, last = (self.map.middle(HD144.lba(c, head, 1)) for c in (0, 79))
+            self.assertLess(first[1], last[1])                      # cylinder 0 is outside
+            self.assertGreater((first[0] - cx) * direction, 0)      # side 0 runs clockwise
+            quarter = self.map.middle(HD144.lba(0, head, 5))
+            self.assertGreater((quarter[0] - cx) * direction, abs(quarter[1] - cy))
+
+    def test_problem_sectors_stay_visible(self):
+        scan = Scan(HD144)
+        scan.status[:] = bytes([OK]) * HD144.total
+        for lba in (500, 501, 518, 2867):
+            scan.status[lba] = BAD
+        self.map.set_view("disk")
+        self.map.show(scan)
+        for zoomed in (False, True):
+            if zoomed:
+                for _ in range(8):
+                    self.map._wheel(Event(*self.map.middle(500), 120))
+                self.map.redraw()
+                self.assertEqual(len(self.map.find_withtag("glyph")), 4)
+            order = {item: n for n, item in enumerate(self.map.find_all())}
+            for lba in (500, 501, 518, 2867):
+                x, y = self.map.middle(lba)
+                cell = self.map.cells[lba]
+                above = [i for i in self.map.find_overlapping(x, y, x, y) if order[i] > order[cell]]
+                self.assertTrue(all(self.map.type(i) == "text" for i in above), (zoomed, lba))
+        self.map.reset_zoom()
+
+    def test_drag_crosses_the_index(self):
+        self.show(HD144, "disk")
+        self.map._press(Event(*self.map.middle(HD144.lba(10, 0, 17))))
+        self.map._drag(Event(*self.map.middle(HD144.lba(11, 0, 2))))
+        self.assertEqual(self.map.marked, {HD144.lba(c, 0, s) for c in (10, 11) for s in (17, 18, 1, 2)})
+        self.show(HD144, "grid")
+        self.map._press(Event(*self.map.middle(HD144.lba(10, 1, 6))))
+        self.map._drag(Event(*self.map.middle(HD144.lba(9, 1, 4))))
+        self.assertEqual(self.map.marked, {HD144.lba(c, 1, s) for c in (9, 10) for s in (4, 5, 6)})
+
+
+if __name__ == "__main__":
+    unittest.main()
