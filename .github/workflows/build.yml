@@ -27,7 +27,9 @@ jobs:
           sloppydoctor/__main__.py
       - name: Start it once
         shell: bash
-        run: timeout 60 dist/SloppyDoctor-windows.exe --self-test result.txt && grep "Bad sectors: 14" result.txt
+        run: |
+          timeout 60 dist/SloppyDoctor-windows.exe --self-test result.txt
+          grep "Bad sectors: 14" result.txt
       - uses: actions/upload-artifact@v4
         with:
           name: SloppyDoctor-windows
