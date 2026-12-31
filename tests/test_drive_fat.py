@@ -61,6 +61,31 @@ class WindowsDriveOnFileTest(unittest.TestCase):
             now = f.read()
         self.assertEqual(now, original[:7 * 512] + b"\xAB" * 1024 + original[9 * 512:])
 
+    def test_drive_without_scsi_commands(self):
+        """Internal drives on a floppy controller reject SCSI commands, just as a file does."""
+        with open(self.path, "rb") as f:
+            original = f.read()
+        with w.Drive("X:", write=True, path=self.path) as drv:
+            drv._direct = True
+            with self.assertRaises(w.NoCommands):
+                drv.scsi(bytes(6))
+            drv._check_commands()
+            self.assertFalse(drv.can_force)
+            self.assertEqual(drv.read(3, 18), original[3 * 512:21 * 512])
+            self.assertIsNone(drv.set_read_retries(0))
+            self.assertFalse(drv.set_geometry(d.HD144))
+            self.assertEqual(drv.largest_geometry(), d.HD144)
+
+    def test_format_falls_back_to_the_525_inch_type(self):
+        with w.Drive("X:", write=True, path=self.path) as drv:
+            tried = []
+            drv._try_ioctl = lambda code, data, out: (tried.append(data[0]), (0 if data[0] == 1 else 87, b""))[1]
+            drv.format_track(d.HD120, 3)
+            self.assertEqual(tried, [17, 1])
+            with self.assertRaises(d.SectorError):
+                drv.format_track(d.HD144, 3)
+            self.assertEqual(tried, [17, 1, 2])
+
     def test_missing_drive(self):
         with self.assertRaises(d.DriveError):
             w.Drive("X:", path=self.path + ".missing")

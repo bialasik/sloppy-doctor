@@ -2,8 +2,8 @@
 
 # Sloppy Doctor
 
-Sprawdza i naprawia dyskietki PC (1,44 MB, 720 KB, 1,2 MB) w zwykłej **stacji USB**, a potem porównuje stan
-przed i po. [English version](README.md)
+Sprawdza i naprawia dyskietki PC (1,44 MB, 720 KB, 1,2 MB) w zwykłej **stacji dyskietek**, na USB albo wewnętrznej
+(`A:`), a potem porównuje stan przed i po. [English version](README.md)
 
 **Pobieranie:** pliki dla Windows i macOS są w [Releases](../../releases/latest). Programy nie są podpisane, więc
 system ostrzeże przy pierwszym uruchomieniu:
@@ -14,8 +14,10 @@ system ostrzeże przy pierwszym uruchomieniu:
 Język zmienisz na liście w prawym górnym rogu okna. Bez stacji możesz wybrać „Demo (symulowana dyskietka)”.
 
 **Windows czy macOS?** Jeśli możesz, wybierz Windows. Na macOS program nie sformatuje pojedynczej ścieżki (tylko
-całą dyskietkę) i nie odczyta dyskietki, której system nie rozpoznaje. Na Macu nie był jeszcze sprawdzony
-z prawdziwą stacją.
+całą dyskietkę) i nie odczyta dyskietki, której system nie rozpoznaje.
+
+**Co sprawdzono:** stację USB Sony w Windows. Stacja wewnętrzna w Windows (od wersji 1.0.1) i stacja USB na Macu
+powinny działać, ale nikt ich jeszcze nie wypróbował.
 
 ## Kolejność pracy
 
@@ -44,6 +46,48 @@ Ważne dane najpierw uratuj (krok 2) i zapisz przez „IMG i pliki → Wyodrębn
 Przeciągnięcie z Ctrl lub Shift zaczęte na zaznaczonym sektorze odznacza. Kółko myszy powiększa, prawy przycisk
 przesuwa. Na Macu zamiast Ctrl używaj Cmd.
 
+## Jak działa tryb siłowy
+
+Zmęczony sektor często przyjmuje zapis bez błędu, a potem czyta się źle. Jeden dodatkowy zapis rzadko pomaga, więc
+tryb siłowy wielokrotnie męczy całą ścieżkę. Jedna seria trwa ok. 8 sekund:
+
+| Krok | Co robi program | Po co |
+|---|---|---|
+| 1 | Formatuje ścieżkę | Tworzy nowe nagłówki sektorów i przerwy |
+| 2 | Zapisuje całą ścieżkę 24 razy, za każdym razem innym wzorem niż poprzednio | Wielokrotnie zmienia namagnesowanie |
+| 3 | Odsuwa głowicę, wraca i czyta złe sektory oraz całą ścieżkę, po 3 razy | Jeden szczęśliwy odczyt to za mało |
+| 4 | Jeśli wszystko się trzyma, oddaje właściwą treść i czyta to samo jeszcze po 5 razy | Trzymać ma się też prawdziwa treść, nie tylko wzór |
+
+Jeśli sektor nie przejdzie kroku 3 albo 4, zaczyna się następna seria. Ich największą liczbę ustawiasz sam.
+
+### Wzory
+
+Stacja nie zapisuje bitów wprost, tylko zmiany namagnesowania, a o odstępach między nimi decyduje kodowanie MFM.
+Program dobiera bajty, które dają skrajne odstępy:
+
+| Bajty (hex) | Bity | Odstęp między zmianami | Do czego służy |
+|---|---|---|---|
+| `AA`, `55` | `1010…`, `0101…` | 4 µs | Najrzadsze możliwe zmiany, czyli najmocniejszy sygnał |
+| `00`, `FF` | `0000…`, `1111…` | 2 µs | Najgęstsze możliwe zmiany, najtrudniejsze do odczytania |
+| `92 49 24` | `100100…` | 3 µs | Odstęp pośredni |
+| `6D B6 DB` | `011011…` | na przemian 2 i 4 µs | Ciągłe skoki między gęstym a rzadkim zapisem |
+| `F6`, `4E` | `11110110`, `01001110` | mieszany | Bajty, które zwykle zostawia formatowanie |
+
+Czasy dotyczą dyskietek 1,44 MB. Na dyskietkach 720 KB są dwa razy dłuższe.
+
+**Dlaczego nie same jedynki, a potem same zera?** W MFM dają prawie to samo: równie gęste zmiany, tylko przesunięte
+o pół bitu. Prawdziwy kontrast jest między `AA`/`55` a `00`/`FF`. Stąd kolejność `AA → 00 → 55 → FF`: rzadkie
+i gęste zmiany zawsze idą na przemian.
+
+- **Wszystkie wzory:** osiem wzorów po kolei, trzy razy w serii. Każda seria zaczyna od następnego.
+- **Tylko mocny kontrast:** `AA → 00 → 55 → FF` sześć razy w serii.
+- **Odświeżanie powierzchni** przy formatowaniu używa tych samych czterech, a na końcu zapisuje `00`, żeby sprawdzenie
+  było surowsze.
+
+**Czy to skuteczne?** Na pierwszej dyskietce testowej jeden sektor ożył po ok. 100 zapisach, a inny nie działał jeszcze
+po 480. Nie wiadomo, ile daje samo namagnesowanie, a ile to, że głowica ściera brud. Rysa się nie zagoi, więc przy
+opornym sektorze najpierw wyczyść głowicę.
+
 ## Formatowanie
 
 **Formatuj FAT** zakłada pusty system plików FAT12.
@@ -71,7 +115,7 @@ Surowy obraz nie ma nagłówka, więc plik musi mieć dokładnie 1 474 560, 737 
 
 ## Co warto wiedzieć
 
-- Stacja USB oddaje tylko gotowe sektory, więc dyskietek Amigi, C64, Maca (400/800 KB) ani zabezpieczonych przed
+- Stacja PC oddaje tylko gotowe sektory, więc dyskietek Amigi, C64, Maca (400/800 KB) ani zabezpieczonych przed
   kopiowaniem nie da się tu odczytać. Można je sformatować dla PC, ale to kasuje je na zawsze.
 - Naprawa przywraca nośnik, a nie treść, której stacja ani razu nie odczytała. Wyjątki to tablica FAT (ma drugą
   kopię) i sektor startowy.

@@ -2,11 +2,12 @@
 
 # Sloppy Doctor
 
-Checks and repairs PC floppy disks in an ordinary **USB floppy drive**, and shows the state of the disk
-before and after.
+Checks and repairs PC floppy disks in an ordinary **floppy drive**, USB or internal (`A:`), and shows the state
+of the disk before and after.
 
-![Comparison of a disk before and after repairing two sectors](docs/before-after.png)
-*A real disk before and after repairing two sectors (Polish interface, earlier version).*
+![Comparison of a disk before and after a repair](docs/before-after.png)
+*A real disk: 20 bad and weak sectors before, all 2880 readable after. The one purple sector works again, but its old
+contents could not be recovered.*
 
 - **See the disk as it really is.** Every sector is drawn where it lies on the disk, side by side for both sides.
 - **Rescue data** from sectors that read only once in a while.
@@ -36,14 +37,15 @@ No floppy drive at hand? Pick **Demo (simulated disk)** from the drive list and 
 
 ### Windows or macOS?
 
-Use Windows if you can. It lets the program send commands straight to the drive, and macOS does not:
+Use Windows if you can. It gives the program more control over the drive than macOS does:
 
 | | Windows | macOS |
 |---|---|---|
 | Scan, rescue, rewrite sectors, format as FAT12 | yes | yes |
-| Read disks that the system does not recognize | yes | no |
+| Read disks that the system does not recognize | USB drives only | no |
 | Format a single track | yes | no, only the whole disk |
-| Tested with a real floppy drive | yes (Sony USB drive) | **not yet** |
+| USB floppy drive | yes, tested with a Sony drive | should work, **not tested** |
+| Internal drive on a floppy controller | should work from version 1.0.1, **not tested** | no |
 
 On macOS the program has been tested only with the simulated disk and with a RAM disk the size of a floppy.
 Whether a particular USB floppy drive works at all depends on the version of macOS. The system asks for
@@ -62,6 +64,7 @@ an administrator password whenever the program opens the disk. Reports are welco
    - **Force mode** is for sectors that accept a write but do not keep it. It formats and overwrites their
      track with different bit patterns, 24 writes per round, until they come back to life. The rest of the
      track is restored from the copy, but the old contents of the unread sectors are lost.
+     See [how it works](#how-force-mode-works).
 4. After a repair the program checks the disk and opens the before / after comparison.
 
 If the data matters, rescue it first (step 2) and save it with *IMG and files → Extract files*. Repair the
@@ -83,6 +86,47 @@ Click, <kbd>Ctrl</kbd>+click or drag on the map. <kbd>Shift</kbd>+drag selects w
 with <kbd>Ctrl</kbd> or <kbd>Shift</kbd> on a selected sector deselects instead. The mouse wheel zooms, and
 the right button moves the picture. On a Mac use <kbd>Cmd</kbd> instead of <kbd>Ctrl</kbd>.
 
+## How force mode works
+
+A worn sector often accepts a write without an error and then reads back wrong. One more write rarely helps, so
+force mode treats the whole track many times. One round takes about 8 seconds:
+
+| Step | What the program does | Why |
+|---|---|---|
+| 1 | Formats the track | Creates new sector headers and gaps |
+| 2 | Writes the whole track 24 times, each time with a different pattern than before | Changes the magnetization over and over |
+| 3 | Moves the head away and back, then reads the bad sectors and the whole track, 3 times each | One lucky read is not enough |
+| 4 | If everything holds, writes the real contents back and reads it all again, 5 times each | The real data must hold too, not only the pattern |
+
+If a sector fails step 3 or 4, the next round begins. You set the maximum number of rounds.
+
+### The patterns
+
+A floppy drive does not store bits directly. It stores changes of magnetization, and the MFM code decides how far
+apart they are. The program picks bytes that produce the extremes:
+
+| Bytes (hex) | Bits | Distance between changes | What it is for |
+|---|---|---|---|
+| `AA`, `55` | `1010…`, `0101…` | 4 µs | The sparsest changes possible, so the strongest signal |
+| `00`, `FF` | `0000…`, `1111…` | 2 µs | The densest changes possible, the hardest to read back |
+| `92 49 24` | `100100…` | 3 µs | The middle distance |
+| `6D B6 DB` | `011011…` | 2 and 4 µs in turn | Constant jumps between dense and sparse |
+| `F6`, `4E` | `11110110`, `01001110` | mixed | The bytes that formatting normally leaves behind |
+
+The times are for 1.44 MB disks. On 720 KB disks they are twice as long.
+
+**Why not simply all ones and then all zeros?** In MFM both give almost the same thing: equally dense changes, only
+shifted by half a bit. The real contrast is between `AA`/`55` and `00`/`FF`. That is why the order is
+`AA → 00 → 55 → FF`, so that sparse and dense changes always alternate.
+
+- **All patterns** uses all eight in turn, three times per round. Each round starts with the next one.
+- **Strong contrast only** repeats `AA → 00 → 55 → FF` six times per round.
+- **Surface refresh** during formatting uses the same four, then ends with `00`, which makes the final check stricter.
+
+**How well does it work?** On the first test disk one sector came back after about 100 writes, while another
+still failed after 480. It is not known how much of the effect is magnetic and how much is simply the head rubbing
+dirt off the surface. A scratch will not heal, so if a sector keeps failing, clean the drive head first.
+
 ## Formatting
 
 **Format FAT** creates an empty FAT12 file system.
@@ -93,8 +137,8 @@ the right button moves the picture. On a Mac use <kbd>Cmd</kbd> instead of <kbd>
 - **From scratch:** every track gets new sectors, the program checks them all, and the file system uses only
   those that hold data. This also works for blank disks, disks whose beginning is ruined, and disks from other
   systems.
-- **With a surface refresh:** before the check, each track is written many times with alternating
-  `AA` / `00` / `55` / `FF` patterns. It is a gentler force mode for the whole disk.
+- **With a surface refresh:** before the check, each track is written many times with the
+  [strong contrast patterns](#the-patterns). It is a gentler force mode for the whole disk.
 
 Formatting the disk with your system's own tool later removes the selection.
 
@@ -114,7 +158,7 @@ A raw image has no header, so the file must be exactly 1,474,560, 737,280 or 1,2
 
 ## Good to know
 
-- A USB drive returns only finished sectors. Disks from an Amiga or a C64, Macintosh 400/800 KB disks and
+- A PC drive returns only finished sectors. Disks from an Amiga or a C64, Macintosh 400/800 KB disks and
   copy-protected disks cannot be read here. They can be formatted for PC, but that erases them for good.
 - Repairing restores the disk, not data that the drive never managed to read. The exceptions are the FAT, which
   has a second copy, and the boot sector.

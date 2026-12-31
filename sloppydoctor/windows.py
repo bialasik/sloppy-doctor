@@ -7,8 +7,8 @@ import sys
 import time
 from ctypes import wintypes
 
-from .drive import (DD720, FORMATS, HD144, MEDIA_CODES, SECTOR, DriveError, Geometry, SectorError,
-                    raise_for)
+from .drive import (DD720, FORMATS, HD120, HD144, MEDIA_CODES, SECTOR, DriveError, Geometry,
+                    SectorError, error_text, raise_for)
 from .i18n import tr
 
 GENERIC_READ, GENERIC_WRITE = 0x80000000, 0x40000000
@@ -23,6 +23,7 @@ FSCTL_ALLOW_EXTENDED_DASD_IO = 0x00090083
 IOCTL_SCSI_PASS_THROUGH_DIRECT = 0x0004D014
 INVALID_HANDLE = ctypes.c_void_p(-1).value
 BUFFER_SIZE = 64 * 1024
+UNSUPPORTED = (1, 50, 87)         # the driver does not know the request
 # Error reported by the drive itself (ASC) -> the matching Windows code.
 SENSE_CODE = {0x10: 23, 0x11: 23, 0x12: 1122, 0x14: 27, 0x15: 25, 0x02: 25, 0x06: 25, 0x03: 29,
               0x30: 1785, 0x31: 1785}
@@ -80,6 +81,10 @@ def list_floppies() -> list[str]:
     return found
 
 
+class NoCommands(DriveError):
+    """The driver does not pass SCSI commands on to the drive."""
+
+
 class Drive:
     """Raw access to a floppy disk that bypasses the Windows cache."""
 
@@ -109,6 +114,7 @@ class Drive:
         if path is None:
             self._check_media()
             self._try_ioctl(FSCTL_ALLOW_EXTENDED_DASD_IO)
+            self._check_commands()
 
     def __enter__(self):
         return self
@@ -157,6 +163,15 @@ class Drive:
             time.sleep(0.5)
         if code in (21, 1110, 1112):
             raise DriveError(tr("There is no disk in the drive, or the drive is not ready."))
+
+    def _check_commands(self):
+        """USB drives take SCSI commands. Internal drives on a floppy controller do not, so their
+        sectors are read through Windows instead."""
+        if self._direct:
+            try:
+                self.scsi(bytes([0x12, 0, 0, 0, 36, 0]), receive=36)        # INQUIRY
+            except NoCommands:
+                self._direct = False
 
     def geometry(self) -> Geometry | None:
         """Geometry reported by the drive, or None when the disk is not recognized."""
@@ -280,7 +295,10 @@ class Drive:
         if not self._k.DeviceIoControl(self._handle, IOCTL_SCSI_PASS_THROUGH_DIRECT,
                                        ctypes.byref(req), ctypes.sizeof(req), ctypes.byref(req),
                                        ctypes.sizeof(req), ctypes.byref(got), None):
-            raise_for(ctypes.get_last_error(), lba)
+            code = ctypes.get_last_error()
+            if code in UNSUPPORTED:
+                raise NoCommands(error_text(code))
+            raise_for(code, lba)
         sense = (0, 0, 0)
         if spt.ScsiStatus:
             sense = (req.Sense[2] & 0x0F, req.Sense[12], req.Sense[13])
@@ -306,9 +324,13 @@ class Drive:
     def format_track(self, geo: Geometry, track: int):
         self._old_page = None               # the drive switches to the format it is formatting
         cyl, head = divmod(track, geo.heads)
-        params = struct.pack("<IIIII", geo.media_type, cyl, cyl, head, head)
-        code, _ = self._try_ioctl(IOCTL_DISK_FORMAT_TRACKS, params, out=16)
-        if code in (1, 50, 87):
+        # 1.2 MB disks come in 3.5" and 5.25" versions, and Windows treats them as different media.
+        for media in (geo.media_type, 1) if geo == HD120 else (geo.media_type,):
+            params = struct.pack("<IIIII", media, cyl, cyl, head, head)
+            code, _ = self._try_ioctl(IOCTL_DISK_FORMAT_TRACKS, params, out=16)
+            if code not in UNSUPPORTED:
+                break
+        if code in UNSUPPORTED:
             raise SectorError(code, track * geo.spt)
         if code:
             raise_for(code, track * geo.spt)

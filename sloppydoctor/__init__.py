@@ -1,3 +1,3 @@
-"""Sloppy Doctor - checks and repairs floppy disks in a USB drive."""
+"""Sloppy Doctor - checks and repairs floppy disks."""
 
-__version__ = "1.0.0"
+__version__ = "1.0.1"
