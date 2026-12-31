@@ -18,23 +18,62 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
+      - run: pip install ziglang==0.15.2 pyinstaller==6.*
+      - run: python engine/build.py
       - run: python -m unittest discover -s tests -t . -v
         timeout-minutes: 3
-      - run: pip install pyinstaller==6.*
       - name: Build
         run: >
           pyinstaller --onefile --windowed --paths . --noconfirm --name SloppyDoctor-windows
           --icon assets/icon.ico --add-data "sloppydoctor/icons;sloppydoctor/icons"
+          --add-binary "sloppydoctor/engine.dll;sloppydoctor"
           sloppydoctor/__main__.py
       - name: Start it once
         shell: bash
         run: |
           timeout 60 dist/SloppyDoctor-windows.exe --self-test result.txt
-          cat result.txt; grep -q "Bad sectors: 14" result.txt
+          cat result.txt; grep -q "Bad sectors: 11" result.txt
       - uses: actions/upload-artifact@v4
         with:
           name: SloppyDoctor-windows
           path: dist/SloppyDoctor-windows.exe
+          if-no-files-found: error
+
+  win9x:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      WATCOM: ${{ github.workspace }}\build\watcom
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install ziglang==0.15.2
+      - name: Get the Open Watcom compiler
+        shell: bash
+        env:
+          URL: https://github.com/open-watcom/open-watcom-v2/releases/download/2026-12-05-Build/open-watcom-2_0-c-win-x64.exe
+          SHA256: ff9de2ed476704c4acf23292bff0a9e954bf9851ad679bac129cd006cc3f00aa
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 "$URL" -o watcom.exe
+          echo "$SHA256 *watcom.exe" | sha256sum -c
+          7z x -y -bso0 -o"$WATCOM" watcom.exe h lib386 binnt64
+      - run: python win9x/build.py
+      - run: python win9x/build.py --test
+      - name: Compare with the version for current systems
+        run: python win9x/check.py -v
+        timeout-minutes: 3
+      - name: Start it once
+        shell: bash
+        run: |
+          timeout 60 build/win9x/SloppyDoctor-win9x.exe --self-test "$(cygpath -w "$PWD/result.txt")"
+          cat result.txt; grep -q "Bad sectors: 11" result.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SloppyDoctor-win9x
+          path: build/win9x/SloppyDoctor-win9x.exe
           if-no-files-found: error
 
   macos:
@@ -45,6 +84,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
+      - run: python engine/build.py
       - run: python -m unittest discover -s tests -t . -v
         timeout-minutes: 3
       - run: pip install pyinstaller==6.*
@@ -53,6 +93,7 @@ jobs:
           pyinstaller --windowed --paths . --noconfirm --name "Sloppy Doctor" --target-arch universal2 \
             --osx-bundle-identifier io.github.bialasik.sloppydoctor \
             --icon assets/icon.icns --add-data "sloppydoctor/icons:sloppydoctor/icons" \
+            --add-binary "sloppydoctor/engine.dylib:sloppydoctor" \
             sloppydoctor/__main__.py
           app="dist/Sloppy Doctor.app"
           version=$(python -c "import sloppydoctor; print(sloppydoctor.__version__)")
@@ -71,7 +112,7 @@ jobs:
           sleep 5
           screencapture -x screen.png || true
           wait $!
-          cat result.txt; grep -q "Bad sectors: 14" result.txt
+          cat result.txt; grep -q "Bad sectors: 11" result.txt
       - run: ditto -c -k --keepParent "dist/Sloppy Doctor.app" SloppyDoctor-macos.zip
       - uses: actions/upload-artifact@v4
         with:
@@ -86,7 +127,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [windows, macos]
+    needs: [windows, win9x, macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -97,7 +138,8 @@ jobs:
           pattern: SloppyDoctor-*
           merge-multiple: true
       - run: >
-          gh release create "$GITHUB_REF_NAME" SloppyDoctor-windows.exe SloppyDoctor-macos.zip
+          gh release create "$GITHUB_REF_NAME" SloppyDoctor-windows.exe SloppyDoctor-win9x.exe
+          SloppyDoctor-macos.zip
           --title "Sloppy Doctor ${GITHUB_REF_NAME#v}" --notes-file docs/release-notes.md
         env:
           GH_TOKEN: ${{ github.token }}

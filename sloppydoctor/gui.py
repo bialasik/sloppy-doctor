@@ -13,10 +13,9 @@ from pathlib import Path
 from tkinter import filedialog, font as tkfont, messagebox, ttk
 
 from . import engine, store
-from .demo import demo_drive
 from .drive import FORMATS, SECTOR, AccessDenied, DriveError, Geometry, WriteProtected
-from .engine import BAD, OK, UNREAD, WEAK, Options, Scan
-from .fat import STANDARD, pool_layout
+from .engine import (BAD, LOST, OK, RETIRED, UNREAD, WEAK, DemoDrive, Options, Scan, looks, pool_layout,
+                     standard_root)
 from .hardware import Drive, list_floppies
 from .i18n import LANGUAGES, language, set_language, tr
 
@@ -29,7 +28,6 @@ RIGHT_BUTTONS = (2, 3) if MAC else (3,)
 ROOM = 0 if MAC else 6           # buttons on macOS are roomy enough by themselves
 DEMO = "Demo (simulated disk)"
 IMAGE_LABEL = "IMG file"
-LOST, RETIRED = 4, 5
 # state -> (color, glyph on the map, name). The glyph repeats the meaning of the color.
 LOOK = {
     OK: ("#0aac23", "", "good"),
@@ -51,19 +49,6 @@ def welcome() -> str:
     # macOS shows a drive only while it holds a disk.
     return tr('Insert a disk, click ⟳ and choose "Scan".') if MAC else \
         tr('Insert a disk and choose "Scan".')
-
-
-def looks(scan: Scan, volume) -> list[int]:
-    """The state of every sector as shown on the map."""
-    out = list(scan.status)
-    for i in scan.lost:
-        if out[i] in (OK, WEAK):
-            out[i] = LOST
-    if volume:
-        for i, state in enumerate(out):
-            if state != UNREAD and volume.is_retired(i):
-                out[i] = RETIRED
-    return out
 
 
 class DiskMap(tk.Canvas):
@@ -764,7 +749,7 @@ class App:
             text=tr("Force mode ({0})…", forced) if forced else tr("Force mode…"))
         pool = len(self.map.marked) if ready and self.scan.complete else 0
         allowed["format"] = not self.busy and not (
-            self.scan and self.scan.complete and self.scan.geo not in STANDARD)
+            self.scan and self.scan.complete and self.scan.geo not in FORMATS)
         self.buttons["format"].configure(text=tr("Format FAT ({0})…", pool) if pool else tr("Format FAT…"))
         for widget in (self.reset_button, self.language_box):
             widget.state(["disabled" if self.busy else "!disabled"])
@@ -782,7 +767,7 @@ class App:
     def open_drive(self, choice: str, write: bool = False, geo: Geometry | None = None):
         """Opens the drive and, if needed, forces a format it does not recognize by itself."""
         if choice == tr(DEMO):
-            drive = self.demo = self.demo or demo_drive()
+            drive = self.demo = self.demo or DemoDrive()
         else:
             try:            # on Windows, commands sent straight to the drive need write access
                 drive = Drive(choice, write=write or not MAC)
@@ -955,7 +940,7 @@ class App:
             return
         states = looks(scan, self.volume)
         self.legend.show(states)
-        self.headline.configure(text=self._verdict(scan, states))
+        self.headline.configure(text=engine.describe_scan(scan, self.volume))
         wrong = [i for i, s in enumerate(states)
                  if s in (WEAK, BAD, LOST) or s == RETIRED and scan.status[i] != OK]
         self.lists.tab(0, text=tr("Bad sectors ({0})", len(wrong)))
@@ -970,30 +955,6 @@ class App:
                 state = engine.describe_file(scan, info)
                 self.files.insert("", "end", iid=str(i), tags=() if state == "OK" else ("problem",),
                                   values=(info.path, f"{info.size:,}".replace(",", " "), state))
-
-    def _verdict(self, scan: Scan, states: list[int]) -> str:
-        bad, weak = states.count(BAD), states.count(WEAK)
-        if bad == len(states):
-            return tr("No readable sectors. The disk can be formatted from scratch.")
-        if not scan.complete:
-            text = tr("Incomplete scan.")
-        elif bad:
-            text = tr("Bad sectors: {0}, weak: {1}.", bad, weak)
-        elif weak:
-            text = tr("Everything was read, but weak sectors: {0}. They are worth refreshing.",
-                      weak)
-        elif scan.label == IMAGE_LABEL:
-            text = tr("Opened from an IMG file.")
-        else:
-            text = tr("The disk reads without errors.")
-        if self.volume is None:
-            return text + tr(" No readable FAT12 file system.")
-        files = [f for f in self.volume.files if not f.is_dir]
-        hurt = sum(engine.describe_file(scan, f) != "OK" for f in files)
-        text += tr(" Files: {0}, incomplete: {1}.", len(files), hurt)
-        if self.volume.fat_mismatch:
-            text += tr(" Warning: the two FAT copies differ.")
-        return text
 
     def _file_selected(self, _event):
         picked = self.files.selection()
@@ -1373,13 +1334,13 @@ class App:
                 return
             text = (tr("Space for files: {0:.0f} KB. The FAT and the root directory will take "
                        "sectors {1}–{2}.",
-                       len(layout.data) / 2, layout.fat_start, layout.data_start - 1))
+                       layout.space / 2, layout.fat_start, layout.data_start - 1))
             wasted = sum(0 < i < layout.fat_start for i in pool())
             if wasted:
                 text += tr(" Selected sectors before them ({0}) will not be used.", wasted)
             if layout.nfats == 1:
                 text += tr(" Only one copy of the FAT fits in this selection instead of two.")
-            if layout.root_entries < STANDARD[geo][1]:
+            if layout.root_entries < standard_root(geo):
                 text += (tr(" The root directory will hold at most {0} entries, so use subfolders "
                             "if you have many files.", layout.root_entries))
             if 0 not in pool():
@@ -1440,7 +1401,7 @@ class App:
             wrong = [i for i, data in layout.system.items()
                      if after.status[i] == BAD or after.sector(i) != data]
             text = (tr("The disk is formatted. Space for files: {0:.0f} KB, unused sectors: {1}.",
-                       len(layout.data) / 2, looks(after, self.volume).count(RETIRED)))
+                       layout.space / 2, looks(after, self.volume).count(RETIRED)))
             if times:
                 text += tr(" Each track was refreshed with strong contrast, writes: {0}.", times)
             if dropped:
@@ -1481,7 +1442,7 @@ class App:
 
         def done(result):
             report, after = result
-            text = self._report_text(report, options)
+            text = engine.describe_report(report, options)
             self.log(text)
             if after is None or not after.complete:
                 self.show_scan(None)
@@ -1492,38 +1453,6 @@ class App:
             self.select_comparison(scan, after)
             messagebox.showinfo(APP, text)
         self.run_job(work, done, writing=True)
-
-    @staticmethod
-    def _report_text(report, options: Options) -> str:
-        if options.force:
-            lines = [tr("Revived sectors: {0}", len(report.revived)),
-                     tr("Still bad: {0}", len(report.defects))]
-            if report.lost:
-                lines.append(tr("Working, but without their old contents: {0}", len(report.lost)))
-            if report.cancelled:
-                lines.append(tr("Stopped before the end."))
-            elif report.defects:
-                lines.append(tr("\nYou can repeat this with more rounds. If that does not help, "
-                                "there is probably dirt or a scratch in that spot. Clean the drive "
-                                "head and try again."))
-            return "\n".join(lines + [""] * bool(report.notes) + report.notes)
-        lines = [tr("Repaired by rewriting: {0}", len(report.rewritten))]
-        if options.allow_format:
-            lines += [tr("Repaired by formatting the track: {0}", len(report.formatted)),
-                      tr("Permanently damaged: {0}", len(report.defects))]
-        elif report.defects:
-            lines.append(tr("Rewriting did not help: {0}", len(report.defects)))
-        if options.mark_bad:
-            lines.append(tr("Marked as unusable: {0}, moved with data: {1}",
-                            len(report.retired), len(report.moved)))
-        if report.skipped:
-            lines.append(tr("Skipped because the contents are unknown: {0}", len(report.skipped)))
-        if report.defects and options.only is not None and not options.mark_bad:
-            lines.append(tr("\nThe drive wrote these sectors, but they do not hold data. Use "
-                            "\"Force mode\"."))
-        if report.lost:
-            lines.append(tr("Working, but without their original contents: {0}", len(report.lost)))
-        return "\n".join(lines + [""] * bool(report.notes) + report.notes)
 
     # ---- files and images
 
@@ -1723,7 +1652,7 @@ def self_test(report: str):
     with tempfile.TemporaryDirectory() as folder:
         store.HISTORY = Path(folder)
         app = start()
-        app.demo = demo_drive(0.0)
+        app.demo = DemoDrive(0)
         app.drive_box.set(tr(DEMO))
         app.start_scan()
 

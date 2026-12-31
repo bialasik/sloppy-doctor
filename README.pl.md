@@ -5,8 +5,9 @@
 Sprawdza i naprawia dyskietki PC (1,44 MB, 720 KB, 1,2 MB) w zwykłej **stacji dyskietek**, na USB albo wewnętrznej
 (`A:`), a potem porównuje stan przed i po. [English version](README.md)
 
-**Pobieranie:** pliki dla Windows i macOS są w [Releases](../../releases/latest). Programy nie są podpisane, więc
-system ostrzeże przy pierwszym uruchomieniu:
+**Pobieranie:** pliki dla Windows i macOS są w [Releases](../../releases/latest), a od wersji 1.0.1 także dla
+[Windows 95, 98 i Me](#windows-95-98-i-me). Programy nie są podpisane, więc nowy system ostrzeże przy pierwszym
+uruchomieniu:
 
 - **Windows:** „Więcej informacji”, a potem „Uruchom mimo to”.
 - **macOS:** spróbuj otworzyć program, a potem w *Ustawienia systemowe → Prywatność i ochrona* wybierz „Otwórz mimo to”.
@@ -16,8 +17,25 @@ Język zmienisz na liście w prawym górnym rogu okna. Bez stacji możesz wybra�
 **Windows czy macOS?** Jeśli możesz, wybierz Windows. Na macOS program nie sformatuje pojedynczej ścieżki (tylko
 całą dyskietkę) i nie odczyta dyskietki, której system nie rozpoznaje.
 
-**Co sprawdzono:** stację USB Sony w Windows. Stacja wewnętrzna w Windows (od wersji 1.0.1) i stacja USB na Macu
-powinny działać, ale nikt ich jeszcze nie wypróbował.
+**Co sprawdzono:** wersję 1.0.0 ze stacją USB Sony w Windows 11. Stacja wewnętrzna w Windows (od wersji 1.0.1)
+i stacja USB na Macu powinny działać, ale nikt ich jeszcze nie wypróbował.
+
+## Windows 95, 98 i Me
+
+`SloppyDoctor-win9x.exe` to osobny, mały program (jeden plik, poniżej 200 KB). Nie wymaga instalacji ani dodatkowych
+bibliotek. Ma te same funkcje i daje te same wyniki, bo używa tego samego silnika. Jest przygotowany na
+ekrany od 640×480, także z 256 kolorami.
+
+**Nikt go jeszcze nie uruchomił na prawdziwym komputerze z Windows 95 ani 98.** Dotąd sprawdzono go w Windows 11: na
+symulowanej dyskietce, z symulowanym BIOS-em i z listą funkcji, które ma Windows 95. Zacznij od demo, a potem zeskanuj
+niepotrzebną dyskietkę. Jeśli coś pójdzie nie tak, zgłoś to razem z treścią zakładki „Dziennik”.
+
+- Przed uruchomieniem skopiuj program na dysk twardy. Skany trafiają do folderu `History` obok niego, po ok. 1,5 MB
+  każdy. Jeśli nie da się tam zapisywać, trafią do `C:\SloppyDoctor`.
+- Skany możesz przenosić między tą wersją a wersją dla nowych systemów, w obie strony.
+- Stacja wewnętrzna powinna działać w całości. Stacja USB może zadziałać, jeśli ma sterownik dla tego systemu, ale
+  wtedy program nie odczyta dyskietki, której system nie rozpoznaje.
+- W nowych wersjach Windows ten program obsługuje tylko demo i pliki IMG.
 
 ## Kolejność pracy
 
@@ -121,5 +139,5 @@ Surowy obraz nie ma nagłówka, więc plik musi mieć dokładnie 1 474 560, 737 
   kopię) i sektor startowy.
 - Sektory z nieodzyskaną treścią pozostają domyślnie nietknięte, bo inny sprzęt może je jeszcze odczytać.
 - Jeśli tryb siłowy nie pomaga, w tym miejscu jest zwykle brud albo rysa. Wyczyść głowicę i spróbuj jeszcze raz.
-- Kopie i skany są w folderze `SloppyDoctor` w katalogu użytkownika: `.img` to zwykły obraz dyskietki, `.json`
-  opisuje jej sektory.
+- Kopie i skany są w folderze `SloppyDoctor` w katalogu użytkownika (w Windows 95/98/Me w folderze `History` obok
+  programu): `.img` to zwykły obraz dyskietki, `.json` opisuje jej sektory.

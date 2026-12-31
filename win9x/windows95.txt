@@ -1,0 +1,30 @@
+# Functions that the first release of Windows 95 has. build.py refuses to build a program that imports
+# anything else, so check a new function in the documentation before adding it here.
+comctl32.dll: InitCommonControls
+comdlg32.dll: GetOpenFileNameA GetSaveFileNameA
+gdi32.dll: BitBlt CreateCompatibleDC CreateDIBSection CreateFontIndirectA CreatePalette CreatePen
+gdi32.dll: CreateSolidBrush DeleteDC DeleteObject Ellipse GdiFlush GetDeviceCaps GetObjectA GetStockObject
+gdi32.dll: GetTextExtentPoint32A GetTextMetricsA LineTo MoveToEx Polygon Polyline RealizePalette Rectangle
+gdi32.dll: RestoreDC SaveDC SelectObject SelectPalette SetBkColor SetBkMode SetTextAlign SetTextColor TextOutA
+kernel32.dll: CloseHandle CreateDirectoryA CreateEventA CreateFileA CreateThread DeleteCriticalSection DeleteFileA
+kernel32.dll: DeviceIoControl EnterCriticalSection ExitProcess ExitThread FindClose FindFirstFileA FindNextFileA
+kernel32.dll: FlushFileBuffers GetACP GetCPInfo GetCommandLineA GetCommandLineW GetCurrentThreadId GetDriveTypeA
+kernel32.dll: GetFileAttributesA GetFileSize GetFileType GetLastError GetLocalTime GetLogicalDrives
+kernel32.dll: GetModuleFileNameA GetModuleFileNameW GetModuleHandleA GetOEMCP GetProcAddress GetStdHandle
+kernel32.dll: GetTempPathA GetTickCount GetVersion GetWindowsDirectoryA InitializeCriticalSection
+kernel32.dll: LeaveCriticalSection LoadLibraryA MultiByteToWideChar QueryPerformanceCounter
+kernel32.dll: QueryPerformanceFrequency ReadFile ResumeThread RtlUnwind SetConsoleCtrlHandler
+kernel32.dll: SetEnvironmentVariableA SetLastError SetStdHandle SetUnhandledExceptionFilter Sleep TlsAlloc TlsFree
+kernel32.dll: TlsGetValue TlsSetValue UnhandledExceptionFilter VirtualAlloc VirtualFree VirtualQuery
+kernel32.dll: WideCharToMultiByte WriteFile lstrcmpiA lstrcpynA
+ole32.dll: CoTaskMemFree
+shell32.dll: SHBrowseForFolderA SHGetPathFromIDListA
+user32.dll: AdjustWindowRectEx AppendMenuA BeginPaint CharUpperA CharUpperBuffA CheckMenuRadioItem CreateMenu
+user32.dll: CreatePopupMenu CreateWindowExA DefWindowProcA DestroyMenu DestroyWindow DispatchMessageA DrawTextA
+user32.dll: EnableMenuItem EnableWindow EndPaint FillRect GetActiveWindow GetCapture GetClassNameA GetClientRect
+user32.dll: GetCursorPos GetDC GetMenu GetMessageA GetParent GetSysColor GetSysColorBrush GetSystemMetrics
+user32.dll: GetWindowLongA GetWindowRect GetWindowTextA GetWindowTextLengthA InvalidateRect IsDialogMessageA
+user32.dll: IsWindowEnabled LoadCursorA LoadIconA MessageBoxA MoveWindow OemToCharA PostMessageA PostQuitMessage
+user32.dll: RedrawWindow RegisterClassA RegisterWindowMessageA ReleaseCapture ReleaseDC ScreenToClient
+user32.dll: SendMessageA SetActiveWindow SetCapture SetCursor SetFocus SetMenu SetWindowLongA SetWindowPos
+user32.dll: SetWindowTextA ShowWindow SystemParametersInfoA TranslateMessage WindowFromPoint

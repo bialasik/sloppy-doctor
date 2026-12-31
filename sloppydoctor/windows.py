@@ -7,9 +7,10 @@ import sys
 import time
 from ctypes import wintypes
 
-from .drive import (DD720, FORMATS, HD120, HD144, MEDIA_CODES, SECTOR, DriveError, Geometry,
+from .drive import (DD720, FORMATS, HD120, HD144, SECTOR, DriveError, Geometry,
                     SectorError, error_text, raise_for)
 from .i18n import tr
+from .native import lib
 
 GENERIC_READ, GENERIC_WRITE = 0x80000000, 0x40000000
 NO_BUFFERING, WRITE_THROUGH = 0x20000000, 0x80000000
@@ -178,7 +179,7 @@ class Drive:
         if self._direct and self._capacity()[1] == 1:
             return None         # Windows reports the largest format here, not the real one
         code, raw = self._try_ioctl(IOCTL_DISK_GET_DRIVE_GEOMETRY, out=24)
-        if code in MEDIA_CODES:
+        if lib.is_media_code(code):
             return None
         if code:
             raise_for(code)

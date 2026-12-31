@@ -6,9 +6,10 @@ from pathlib import Path
 from unittest import mock
 
 from sloppydoctor import gui, i18n, store
-from sloppydoctor.drive import DD720, HD144, SECTOR, SimDrive
+from sloppydoctor.drive import DD720, HD144, SECTOR
 from sloppydoctor.engine import BAD, OK, Scan
 from sloppydoctor.gui import DiskMap
+from tests.disks import SimDrive, make_fat12
 
 
 class Event:
@@ -128,7 +129,7 @@ class AppTest(unittest.TestCase):
             raise unittest.SkipTest(str(e))
         self.addCleanup(self.app.root.destroy)
         self.app.drive_box.set(gui.DEMO)
-        self.app.demo = gui.demo_drive(0.0)
+        self.app.demo = gui.DemoDrive(0)
 
     def wait(self):
         deadline = time.monotonic() + 60
@@ -139,12 +140,14 @@ class AppTest(unittest.TestCase):
 
     def test_disk_to_img_and_back(self):
         app, path = self.app, self.folder / "copy.img"
-        original = bytes(app.demo.image)
+        original = make_fat12(HD144, {f"FILE{i}.DAT": bytes([i]) * 9000 for i in range(8)})
+        bad = {4, 40, 41, 2300, 2879}
+        app.demo = SimDrive(original, HD144, dict.fromkeys(bad, ("dead", 0.0)))
         gui.filedialog.asksaveasfilename.return_value = str(path)
         app.read_to_image()
         self.wait()
         saved, missing = path.read_bytes(), app.scan.unreadable
-        self.assertEqual(len(missing), 14)
+        self.assertEqual(missing, bad)
         for lba in range(HD144.total):
             expected = bytes(SECTOR) if lba in missing else original[lba * SECTOR:(lba + 1) * SECTOR]
             self.assertEqual(saved[lba * SECTOR:(lba + 1) * SECTOR], expected, lba)

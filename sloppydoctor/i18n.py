@@ -1,9 +1,10 @@
-"""Interface languages. The source text is English; other languages are {English: translation}."""
+"""Interface languages. The source text is English; other languages are {English: translation}.
+The engine has its own copy of the texts that it needs, made from the same catalog."""
+from .native import lib
 from .polish import POLISH
 
 LANGUAGES = {"en": "English", "pl": "Polski"}
 CATALOGS = {"en": {}, "pl": POLISH}
-_OLD_LABELS = {polish: english for english, polish in POLISH.items()}
 _language = "en"
 
 
@@ -14,6 +15,7 @@ def language() -> str:
 def set_language(code: str):
     global _language
     _language = code if code in LANGUAGES else "en"
+    lib.language(_language == "pl")
 
 
 def tr(text: str, *args) -> str:
@@ -21,8 +23,3 @@ def tr(text: str, *args) -> str:
     same in English but not in other languages; it is never shown."""
     text = CATALOGS[_language].get(text) or text.rpartition("|")[2]
     return text.format(*args) if args else text
-
-
-def tr_label(label: str) -> str:
-    """Scan labels are saved in English. Scans made before version 1.0 have Polish ones."""
-    return tr(_OLD_LABELS.get(label, label))

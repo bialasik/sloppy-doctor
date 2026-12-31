@@ -28,7 +28,6 @@ POLISH = {
         "spróbuj ponownie.",
     "The system denied access to the drive.": "System odmówił dostępu do stacji.",
     "Simulation": "Symulacja",
-    "The drive was disconnected.": "Stacja została odłączona.",
     "weak": "słabe",
     "Not enough memory for the buffer.": "Brak pamięci na bufor.",
     "Drive {0} was not found. Check that it is connected.":
@@ -55,7 +54,6 @@ POLISH = {
     "{0} consecutive sectors, with room for files after them.":
         "Pula jest za mała albo zbyt pocięta. Tablica FAT i katalog potrzebują co najmniej {0} "
         "kolejnych sektorów, a dalej musi zostać miejsce na pliki.",
-    "Too much data for this disk": "Za dużo danych na tę dyskietkę",
     "Scan": "Skan",
     "Detecting the disk format: {0}?": "Rozpoznaję format dyskietki: {0}?",
     "Reading cylinder {0}, side {1}": "Czytam cylinder {0}, stronę {1}",
@@ -485,4 +483,33 @@ POLISH = {
     "Cannot compare: {0}": "Nie można porównać: {0}",
     "Sectors: {0}": "Sektory: {0}",
     "no differences": "brak różnic",
+
+    # only in the version for Windows 95, 98 and Me
+    "&Disk": "&Dyskietka",
+    "&View": "&Widok",
+    "&Select": "&Zaznacz",
+    "&IMG and files": "&IMG i pliki",
+    "&Help": "Pomo&c",
+    "E&xit": "&Zakończ",
+    "Zoom in\t+": "Powiększ\t+",
+    "Zoom out\t-": "Pomniejsz\t-",
+    "Whole map\t0": "Cała mapa\t0",
+    "About...": "O programie...",
+    "Refresh the surface with strong contrast": "Odśwież powierzchnię mocnym kontrastem",
+    "Writes per track:": "Zapisów na ścieżkę:",
+    "Selecting: click, Ctrl+click, drag, Shift+drag (whole tracks). + and - zoom, the right button moves "
+    "the disk.":
+        "Zaznaczanie: klik, Ctrl+klik, przeciąganie, Shift+przeciąganie (całe ścieżki). + i - powiększa, prawy "
+        "przycisk przesuwa.",
+    "Version {0} for Windows 95, 98 and Me\n\nhttps://github.com/bialasik/sloppy-doctor":
+        "Wersja {0} dla Windows 95, 98 i Me\n\nhttps://github.com/bialasik/sloppy-doctor",
+    "This version reads real drives only on Windows 95, 98 and Me. Here you can use the demo disk and IMG files.":
+        "Ta wersja obsługuje prawdziwe stacje tylko w Windows 95, 98 i Me. Tutaj działa dyskietka demo i pliki IMG.",
+    "The scan could not be saved in {0}. Nothing was written to the disk.":
+        "Nie udało się zapisać skanu w {0}. Na dyskietce niczego nie zmieniono.",
+    "The scan could not be saved in {0}. Check the free space.":
+        "Nie udało się zapisać skanu w {0}. Sprawdź wolne miejsce.",
+    "The file could not be written: {0}": "Nie udało się zapisać pliku: {0}",
+    "The file could not be read: {0}": "Nie udało się odczytać pliku: {0}",
+    "Files saved in {0} before the error stay there.": "Pliki zapisane w {0} przed błędem tam zostają.",
 }

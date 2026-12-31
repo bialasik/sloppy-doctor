@@ -1,4 +1,3 @@
-from sloppydoctor.gui import main
+import runpy
 
-if __name__ == "__main__":
-    main()
+runpy.run_module("sloppydoctor", run_name="__main__")

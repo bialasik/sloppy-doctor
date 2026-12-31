@@ -6,6 +6,7 @@ from pathlib import Path
 import sloppydoctor
 from sloppydoctor import i18n, store
 from sloppydoctor.polish import POLISH
+from engine import build
 
 PACKAGE = Path(sloppydoctor.__file__).parent
 
@@ -29,8 +30,15 @@ class TranslationTest(unittest.TestCase):
                 if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "tr" \
                         and isinstance(node.args[0], ast.Constant):
                     used.add(node.args[0].value)
-        self.assertGreater(len(used), 200)
+        self.assertGreater(len(used), 150)
         self.assertEqual(used - set(POLISH), set())
+        root, plain = PACKAGE.parent, {build.plain_marks(text): text for text in POLISH}
+        sources = [*root.glob("engine/*.c"), *root.glob("win9x/*.c")]
+        used_in_c = set().union(*map(build.translated, sources))
+        self.assertGreater(len(used_in_c), 150)
+        self.assertEqual(used_in_c - set(plain), set())
+        for text in set().union(*map(build.strings, sources)) & set(plain):
+            constants.add(plain[text])
         self.assertEqual(set(POLISH) - constants, set(), "translations that nothing uses")
 
     def test_translations_keep_the_placeholders(self):

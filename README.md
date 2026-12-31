@@ -17,7 +17,8 @@ contents could not be recovered.*
 - **Compare** any two scans of a disk.
 - **Raw IMG files:** read a disk to an image, write an image to a disk, or open one without a disk.
 
-It handles 1.44 MB, 720 KB and 1.2 MB PC disks. The interface is in English and Polish.
+It handles 1.44 MB, 720 KB and 1.2 MB PC disks and runs on Windows 10 and 11, macOS, and
+[Windows 95, 98 and Me](#windows-95-98-and-me). The interface is in English and Polish.
 
 ## Download
 
@@ -27,29 +28,49 @@ Get the latest version from [Releases](../../releases/latest):
 |---|---|---|
 | Windows 10 / 11 | `SloppyDoctor-windows.exe` | Run it; there is nothing to install. |
 | macOS | `SloppyDoctor-macos.zip` | Unpack it and open `Sloppy Doctor.app`. |
+| Windows 95 / 98 / Me | `SloppyDoctor-win9x.exe` (from version 1.0.1) | Copy it to the hard disk and run it. |
 
-The programs are not signed, so the system warns you the first time:
+The programs are not signed, so current systems warn you the first time:
 
 - **Windows:** in the SmartScreen window choose *More info*, then *Run anyway*.
 - **macOS:** try to open the app once, then go to *System Settings → Privacy & Security* and choose *Open Anyway*.
 
 No floppy drive at hand? Pick **Demo (simulated disk)** from the drive list and try everything without hardware.
 
-### Windows or macOS?
+### Which system?
 
 Use Windows if you can. It gives the program more control over the drive than macOS does:
 
-| | Windows | macOS |
-|---|---|---|
-| Scan, rescue, rewrite sectors, format as FAT12 | yes | yes |
-| Read disks that the system does not recognize | USB drives only | no |
-| Format a single track | yes | no, only the whole disk |
-| USB floppy drive | yes, tested with a Sony drive | should work, **not tested** |
-| Internal drive on a floppy controller | should work from version 1.0.1, **not tested** | no |
+| | Windows 10 / 11 | Windows 95 / 98 / Me | macOS |
+|---|---|---|---|
+| Scan, rescue, rewrite sectors, format as FAT12 | yes | yes | yes |
+| Read disks that the system does not recognize | USB drives only | internal drives only | no |
+| Format a single track | yes | yes | no, only the whole disk |
+| USB floppy drive | version 1.0.0 tested with a Sony drive | may work if it has a driver, **not tested** | should work, **not tested** |
+| Internal drive on a floppy controller | should work from version 1.0.1, **not tested** | should work, **not tested** | no |
 
 On macOS the program has been tested only with the simulated disk and with a RAM disk the size of a floppy.
 Whether a particular USB floppy drive works at all depends on the version of macOS. The system asks for
 an administrator password whenever the program opens the disk. Reports are welcome.
+
+### Windows 95, 98 and Me
+
+![The Windows 95/98 version with a scan of the demo disk](docs/windows-9x.png)
+*The Windows 95/98 version, started here on Windows 11.*
+
+This is a separate, small program (one file, under 200 KB) that needs no installation and no extra libraries. It has
+the same functions and gives the same results, because it is built on [the same engine](#one-engine). It is made
+for 640×480 screens and up, also with 256 colors.
+
+**It has not been run on a real Windows 95 or 98 computer yet.** So far it has been checked on Windows 11 with the
+simulated disk, with a simulated BIOS, and against a list of the functions that Windows 95 offers. Start with the
+demo, then scan a disk that you do not need. Reports are welcome, best with the contents of the *Log* tab.
+
+- Copy the program to the hard disk before you start it. Scans go to the `History` folder next to it, about 1.5 MB
+  each. If that place cannot be written to, they go to `C:\SloppyDoctor`.
+- Those scans can be moved to the `SloppyDoctor` folder of the version for current systems, and the other way round.
+- Close other programs that use the floppy drive. The program locks the disk while it writes.
+- On current versions of Windows this program works only with the demo and with IMG files.
 
 ## How to use it
 
@@ -165,20 +186,46 @@ A raw image has no header, so the file must be exactly 1,474,560, 737,280 or 1,2
 - Sectors with unrecovered contents are left alone unless you say otherwise, because other hardware might still
   read them.
 - If force mode does not help, there is usually dirt or a scratch in that spot. Clean the drive head and try again.
-- Copies and scans are kept in the `SloppyDoctor` folder in your home directory: `.img` is a plain disk image,
-  `.json` describes its sectors.
+- Copies and scans are kept in the `SloppyDoctor` folder in your home directory (on Windows 95/98/Me in `History`
+  next to the program): `.img` is a plain disk image, `.json` describes its sectors.
 
 ## Running from source
 
-You need Python 3.12 or newer with Tk (the python.org installers include it), and nothing else:
+You need Python 3.12 or newer with Tk (the python.org installers include it) and a C compiler. The easiest one to
+get is Zig, which installs like any Python package. If you already have clang or gcc, skip the first line:
 
 ```
+pip install ziglang
 python -m sloppydoctor
 python -m unittest discover -s tests -t .
 ```
 
-On Windows you can also double-click `Sloppy Doctor.pyw`.
+The first start compiles the engine. On Windows you can also double-click `Sloppy Doctor.pyw`.
 
-Every push builds both programs on GitHub Actions. A tag such as `v1.0.0` also publishes them as a release.
+The Windows 95/98 version needs [Open Watcom 2](https://github.com/open-watcom/open-watcom-v2), with the `WATCOM`
+variable pointing to its folder:
+
+```
+python win9x/build.py
+python win9x/build.py --test
+python win9x/check.py
+```
+
+The last two lines compare it with the version for current systems.
+
+### One engine
+
+Everything that decides what happens to a disk is written once, in C, and shared by all versions:
+
+| Folder | What it holds |
+|---|---|
+| `engine/` | Scanning, rescue, repair, force mode, formatting, FAT12, comparison, history files, the simulated disk |
+| `sloppydoctor/` | The window for Windows 10/11 and macOS (Python and Tk), and access to the drive on those systems |
+| `win9x/` | The window for Windows 95/98/Me (plain Win32), and access to the drive through `VWIN32.VXD` |
+
+The Python version loads the engine as a library. The Windows 95/98 version has it compiled in. The texts of both
+come from `sloppydoctor/polish.py`.
+
+Every push to `main` builds all three programs on GitHub Actions. A tag such as `v1.0.0` also publishes them as a release.
 
 🇵🇱 [Instrukcja po polsku](README.pl.md)

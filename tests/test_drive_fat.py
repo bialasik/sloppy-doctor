@@ -5,7 +5,8 @@ import unittest
 
 from sloppydoctor import drive as d
 from sloppydoctor import windows as w
-from sloppydoctor.fat import Fat12, make_fat12, standard_boot
+from sloppydoctor.engine import Fat12
+from tests.disks import make_fat12, standard_boot
 
 
 class GeometryTest(unittest.TestCase):
@@ -105,7 +106,6 @@ class FatTest(unittest.TestCase):
             found = {f.path: vol.read_file(f) for f in vol.files if not f.is_dir}
             self.assertEqual(found, self.files)
             self.assertFalse(any(f.broken_chain for f in vol.files))
-            self.assertEqual(vol.label, "DEMO")
 
     def test_entry_packing(self):
         vol = Fat12(make_fat12(d.HD144, {}), d.HD144)

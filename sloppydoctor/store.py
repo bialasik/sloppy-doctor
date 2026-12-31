@@ -1,39 +1,35 @@
 """History of disk states on the computer, and file extraction."""
 from __future__ import annotations
 
-import json
+import ctypes
 import os
-import re
 from pathlib import Path
 
-from .drive import SECTOR, Geometry
-from .engine import Scan, describe_file
-from .i18n import language, set_language, tr, tr_label
+from .engine import Scan, describe_file, taken
+from .i18n import language, set_language, tr
+from .native import byref, lib, text
 
 # Before version 1.0 the program was called Floppy Doctor; keep using its folder if there is one.
 HISTORY = Path.home() / "FloppyDoctor"
 if not HISTORY.is_dir():
     HISTORY = Path.home() / "SloppyDoctor"
-RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"{p}{n}" for p in ("COM", "LPT") for n in range(1, 10))}
 
 
 def save(scan: Scan, folder: Path | None = None) -> Path:
     """Saves a state as a pair of files: .img (contents) and .json (sector verdicts)."""
     folder = folder or HISTORY
     folder.mkdir(parents=True, exist_ok=True)
-    stem = f"{scan.created[:19].replace(':', '').replace('T', '_')}_" \
-           f"{safe_name(scan.label)} ({safe_name(scan.source.rstrip(':'))})"
-    name, n = stem, 2
+    source, buffer, length = byref(scan.native()), ctypes.create_string_buffer(160), ctypes.c_int()
+    lib.file_name(source, buffer)
+    name = stem = buffer.value.decode()
+    n = 2
     while (folder / f"{name}.json").exists() or (folder / f"{name}.img").exists():
         name, n = f"{stem}_{n}", n + 1
-    meta = {
-        "version": 1, "label": scan.label, "created": scan.created, "source": scan.source,
-        "geometry": [scan.geo.cyls, scan.geo.heads, scan.geo.spt],
-        "status": "".join(map(str, scan.status)), "tries": scan.tries, "ms": scan.ms,
-        "errors": {str(k): v for k, v in scan.errors.items()}, "lost": sorted(scan.lost),
-    }
+    memory = lib.json(source, byref(length))
+    description = ctypes.string_at(memory, length.value)
+    lib.free(memory)
     # Image first, description last: a history entry appears only once the data is safe.
-    for suffix, payload in ((".img", bytes(scan.data)), (".json", json.dumps(meta).encode())):
+    for suffix, payload in ((".img", bytes(scan.data)), (".json", description)):
         with open(folder / (name + suffix), "xb") as f:
             f.write(payload)
             f.flush()
@@ -43,15 +39,16 @@ def save(scan: Scan, folder: Path | None = None) -> Path:
 
 
 def load(json_path: Path) -> Scan:
-    meta = json.loads(json_path.read_text("utf-8"))
-    geo = Geometry(*meta["geometry"])
-    data = bytearray(json_path.with_suffix(".img").read_bytes())
-    status = bytearray(int(c) for c in meta["status"])
-    if len(data) != geo.total * SECTOR or len(status) != geo.total:
+    data = json_path.with_suffix(".img").read_bytes()
+    found = lib.parse(json_path.read_bytes(), data, len(data), json_path.stem.encode())
+    if not found:
         raise ValueError(tr("Damaged history entry: {0}", json_path.name))
-    return Scan(geo, meta["label"], meta["created"], meta["source"], data, status, meta["tries"],
-                meta["ms"], {int(k): v for k, v in meta["errors"].items()}, set(meta["lost"]),
-                json_path.stem)
+    try:
+        scan = taken(found)
+    finally:
+        lib.scan_free(found)
+    scan.name = json_path.stem
+    return scan
 
 
 def history(folder: Path | None = None) -> list[Path]:
@@ -61,11 +58,7 @@ def history(folder: Path | None = None) -> list[Path]:
 
 def title(path: Path) -> str:
     """How a history entry is shown on the list: time, label and drive."""
-    date, _, rest = path.stem.partition("_")
-    time, _, rest = rest.partition("_")
-    if parts := re.fullmatch(r"(.+) \((.+)\)(_\d+)?", rest):
-        rest = f"{tr_label(parts[1])} ({tr_label(parts[2])}){parts[3] or ''}"
-    return f"{date} {time[:2]}:{time[2:4]}:{time[4:6]}  {rest}"
+    return text(lib.title, path.stem.encode())
 
 
 def load_language():
@@ -81,8 +74,7 @@ def save_language():
 
 
 def safe_name(name: str) -> str:
-    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name).strip(" .") or "_"
-    return f"_{name}" if name.split(".")[0].upper() in RESERVED else name
+    return text(lib.safe_name, name.encode())
 
 
 def extract(scan: Scan, target: Path) -> tuple[int, list[str]]:

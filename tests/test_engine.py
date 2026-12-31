@@ -4,11 +4,11 @@ import unittest
 from pathlib import Path
 
 from sloppydoctor import store
-from sloppydoctor.drive import DD720, HD120, HD144, SECTOR, DriveError, SectorError, SimDrive, WriteProtected
-from sloppydoctor.engine import (BAD, OK, UNREAD, WEAK, DiskChanged, Options, Scan, blank_scan, check_same_disk,
-                            compare, detect_format, format_pool, low_format, make_plan, repair, rescue, scan_disk, verify,
-                            verify_format, verify_sectors, write_image)
-from sloppydoctor.fat import Fat12, make_fat12, pool_layout
+from sloppydoctor.drive import DD720, HD120, HD144, SECTOR, DriveError, SectorError, WriteProtected
+from sloppydoctor.engine import (BAD, OK, UNREAD, WEAK, DiskChanged, Fat12, Options, Scan, blank_scan, check_same_disk,
+                                 compare, detect_format, format_pool, low_format, make_plan, repair, rescue,
+                                 scan_disk, verify, verify_format, verify_sectors, write_image)
+from tests.disks import SimDrive, make_fat12
 
 RNG = random.Random(7)
 FILES = {f"FILE{i}.DAT": RNG.randbytes(9000 + 700 * i) for i in range(6)}
@@ -81,7 +81,7 @@ class ScanTest(unittest.TestCase):
         drive = sim({lba: ("data", 0.12)}, seed=5)
         scan = scan_disk(drive, HD144, retries=1)
         self.assertEqual(scan.having(BAD), [lba])
-        self.assertEqual(rescue(drive, scan, passes=60), [lba])
+        self.assertEqual(rescue(drive, scan, passes=60), 1)
         self.assertEqual(bytes(scan.data), IMAGE)
         self.assertEqual(scan.status[lba], WEAK)
         self.assertEqual(drive.writes, [])
@@ -182,7 +182,7 @@ class RepairTest(unittest.TestCase):
             self.assertEqual(contents(after), FILES)
             self.assertEqual(after.lost, set())
             vol = after.volume()
-            self.assertEqual(vol.fat_mismatch, set())
+            self.assertFalse(vol.fat_mismatch)
             self.assertTrue(all(vol.is_retired(i) for i in after.having(BAD)))
             self.assertFalse(any(after.status[i] == BAD for f in vol.files for i in f.lbas))
             diff = compare(before, after)
@@ -371,7 +371,7 @@ class ImageAndStoreTest(unittest.TestCase):
         blank = {i: ("header", 0) for i in range(HD144.total)}
         blank[1500] = ("dead", 0)
         drive = sim(blank, image=bytes(HD144.total * SECTOR))
-        self.assertEqual(write_image(drive, IMAGE, HD144, True), [1500])
+        self.assertEqual(write_image(drive, IMAGE, HD144, True), 1)
         self.assertEqual(len(drive.formatted), 160)
         after = scan_disk(drive, HD144)
         self.assertEqual(after.having(BAD), [1500])
@@ -460,7 +460,7 @@ class FormatPoolTest(unittest.TestCase):
         self.check_volume(after, set(range(HD144.total)) - {7}, layout)
 
     def test_impossible_requests_write_nothing(self):
-        for pool, faults, error in ((range(0, 40, 2), {}, ValueError), ({3}, {}, ValueError)):
+        for pool, faults, error in ((range(0, 40, 2), {}, DriveError), ({3}, {}, DriveError)):
             drive = sim(faults)
             scan = scan_disk(drive, HD144)
             with self.assertRaises(error):
@@ -573,7 +573,7 @@ class UnrecognizedDiskTest(unittest.TestCase):
         self.assertEqual((set(fresh.status), steps), ({OK}, sorted(steps)))
         drive = sim(blank)
         drive.formats_tracks = False
-        self.assertEqual(write_image(drive, IMAGE, HD144, True), [])
+        self.assertEqual(write_image(drive, IMAGE, HD144, True), 0)
         self.assertEqual(bytes(drive.image), IMAGE)
         drive = sim({FREE: ("header", 0), FREE + 100: ("soft", 0)})
         drive.formats_tracks = False

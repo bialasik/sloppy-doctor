@@ -2,24 +2,44 @@
   <defs>
     <linearGradient id="shell" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3f7fd6"/><stop offset="1" stop-color="#2459a8"/></linearGradient>
     <linearGradient id="duck" gradientUnits="userSpaceOnUse" x1="0" y1="80" x2="0" y2="232"><stop offset="0" stop-color="#ffe04a"/><stop offset="1" stop-color="#fbb90e"/></linearGradient>
+    <linearGradient id="mirror" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#a9b8c8"/></linearGradient>
+    <g id="shape">
+      <path d="M56 158 C48 196 68 230 116 230 H142 C188 230 208 204 203 160 C202 150 192 149 186 157 C180 166 170 170 156 168 L110 150 Z"/>
+      <circle cx="96" cy="124" r="41"/>
+    </g>
+    <path id="ring" d="M58.500 97 A44.500 44.500 0 0 1 140 116" fill="none" stroke="#7a4a00" stroke-width="6"/>
+    <clipPath id="head"><circle cx="96" cy="124" r="47.500"/></clipPath>
+    <clipPath id="body"><path d="M56 158 C48 196 68 230 116 230 H142 C188 230 208 204 203 160 C202 150 192 149 186 157 C180 166 170 170 156 168 L110 150 Z"/></clipPath>
   </defs>
   <!-- floppy disk -->
   <path d="M26 14 H204 L244 54 V230 a14 14 0 0 1 -14 14 H26 a14 14 0 0 1 -14 -14 V28 a14 14 0 0 1 14 -14 Z" fill="url(#shell)" stroke="#173b73" stroke-width="6" stroke-linejoin="round"/>
   <path d="M66 17 H188 V72 a8 8 0 0 1 -8 8 H74 a8 8 0 0 1 -8 -8 Z" fill="#d5dae0" stroke="#173b73" stroke-width="5"/>
   <rect x="142" y="26" width="28" height="43" rx="4" fill="#2459a8"/>
-  <path d="M40 241 V122 a10 10 0 0 1 10 -10 H206 a10 10 0 0 1 10 10 V241 Z" fill="#ffffff" stroke="#173b73" stroke-width="5"/>
+  <path d="M40 241 V122 a10 10 0 0 1 10 -10 H206 a10 10 0 0 1 10 10 V241 Z" fill="#dfeafa" stroke="#173b73" stroke-width="5"/>
   <!-- duck: body and head share one outline -->
-  <defs>
-    <g id="shape">
-      <path d="M56 158 C48 196 68 230 116 230 H142 C188 230 208 204 203 160 C202 150 192 149 186 157 C180 166 170 170 156 168 L110 150 Z"/>
-      <circle cx="96" cy="124" r="41"/>
-    </g>
-  </defs>
   <use href="#shape" fill="none" stroke="#7a4a00" stroke-width="13" stroke-linejoin="round"/>
   <use href="#shape" fill="url(#duck)"/>
-  <g stroke="#7a4a00" stroke-width="6.500" stroke-linejoin="round" stroke-linecap="round">
-    <path d="M62 124 C44 122 29 129 24 139 C36 150 56 151 69 144 Z" fill="#ff7a1a"/>
-    <path d="M122 188 C138 176 166 178 180 190 C168 209 136 212 122 188 Z" fill="#ffd93b"/>
+  <!-- white coat -->
+  <g clip-path="url(#body)">
+    <path d="M40 156 C70 172 110 172 134 152 L160 166 C176 172 184 176 190 190 L196 240 H40 Z" fill="#ffffff"/>
+    <path d="M160 166 C176 172 184 176 190 190 L196 240" fill="none" stroke="#7a4a00" stroke-width="6.500"/>
+    <path d="M78 170 C76 190 78 212 86 232" fill="none" stroke="#9fb0c3" stroke-width="5"/>
   </g>
-  <circle cx="84" cy="113" r="8.500" fill="#2a1a00"/><circle cx="81.300" cy="110" r="2.800" fill="#fff"/>
+  <path d="M126 190 C142 178 168 180 182 192 C170 211 140 214 126 190 Z" fill="#ffffff" stroke="#7a4a00" stroke-width="6.500" stroke-linejoin="round"/>
+  <path d="M62 124 C44 122 29 129 24 139 C36 150 56 151 69 144 Z" fill="#ff7a1a" stroke="#7a4a00" stroke-width="6.500" stroke-linejoin="round"/>
+  <circle cx="84" cy="116" r="8.500" fill="#2a1a00"/><circle cx="81.300" cy="113" r="2.800" fill="#fff"/>
+  <!-- head mirror -->
+  <g clip-path="url(#head)" fill="none">
+    <path d="M46 116 C72 92 112 88 150 108" stroke="#7a4a00" stroke-width="18"/>
+    <path d="M46 116 C72 92 112 88 150 108" stroke="#ffffff" stroke-width="8"/>
+  </g>
+  <use href="#ring"/>
+  <circle cx="76" cy="86" r="17" fill="url(#mirror)" stroke="#7a4a00" stroke-width="6"/>
+  <circle cx="76" cy="86" r="4.500" fill="#2459a8"/>
+  <!-- stethoscope -->
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M61 158 C74 184 116 184 131 154 M98 177 C98 194 104 198 106 204" stroke="#fff" stroke-width="15" opacity=".85"/>
+    <path d="M61 158 C74 184 116 184 131 154 M98 177 C98 194 104 198 106 204" stroke="#1f2f46" stroke-width="8.500"/>
+  </g>
+  <circle cx="108" cy="209" r="14" fill="url(#mirror)" stroke="#1f2f46" stroke-width="7"/>
 </svg>
