@@ -80,14 +80,39 @@ static char *read_text(const char *path, DWORD *size)
     return data;
 }
 
+/* A name with letters from another language, such as Polish ones on an English system, comes back
+   changed and does not open the file. Its short 8.3 name always does. */
+static void path_of_saved(const char *name, const char *suffix, char *out)
+{
+    char full[200];
+    WIN32_FIND_DATAA found;
+    HANDLE h;
+    path_of(name, suffix, out);
+    if (exists(out)) return;
+    _snprintf(full, sizeof full - 1, "%.17s*", name);           /* the date and time */
+    full[sizeof full - 1] = 0;
+    path_of(full, suffix, out);
+    h = FindFirstFileA(out, &found);
+    path_of(name, suffix, out);
+    if (h == INVALID_HANDLE_VALUE) return;
+    _snprintf(full, sizeof full - 1, "%s%s", name, suffix);
+    do {
+        if (!strcmp(found.cFileName, full) && found.cAlternateFileName[0]) {
+            path_of(found.cAlternateFileName, "", out);
+            break;
+        }
+    } while (FindNextFileA(h, &found));
+    FindClose(h);
+}
+
 Scan *store_load(const char *name)
 {
     char path[MAX_PATH], *json, *image;
     DWORD size;
     Scan *s = NULL;
-    path_of(name, ".json", path);
+    path_of_saved(name, ".json", path);
     json = read_text(path, &size);
-    path_of(name, ".img", path);
+    path_of_saved(name, ".img", path);
     image = json ? read_text(path, &size) : NULL;
     if (image) s = scan_parse(json, (BYTE *)image, size, name);
     free(json);

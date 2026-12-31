@@ -138,11 +138,13 @@ class Check(unittest.TestCase):
         scan = engine.scan_disk(drive, HD144, 3)
         scan.source = "ąę \"x\".img"
         store.save(scan, past)
+        scan.source = "ж ł.img"             # no Windows code page has both letters
+        store.save(scan, past)
         result = run_c(self.folder, "sim", image, HD144, faults, "store", past, files)
         self.assertTrue(result["saved"].startswith("1 "))
-        self.assertEqual(len(store.history(past)), 2)
+        self.assertEqual(len(store.history(past)), 3)
         raw = Path(f"{self.folder / 'sim'}.txt").read_bytes()
-        self.assertEqual(raw.count(b"|1\r\n") + raw.count(b"|1\n"), 2)
+        self.assertEqual(raw.count(b"|1\r\n") + raw.count(b"|1\n"), 3, raw[-3000:])
         mine = store.load(past / f"{result['saved'][2:]}.json")
         self.assertEqual((mine.label, mine.source, mine.data), ("Scan", "Simulation", scan.data))
         self.assertEqual("".join(map(str, mine.status)), result["scan.status"])
