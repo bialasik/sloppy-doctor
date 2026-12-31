@@ -166,6 +166,47 @@ class AppTest(unittest.TestCase):
         app.open_image()
         gui.messagebox.showerror.assert_called_once()
 
+    def press(self, text):
+        """Presses a button in the open dialog."""
+        dialog = next(w for w in self.app.root.winfo_children() if isinstance(w, tk.Toplevel))
+        found, todo = None, [dialog]
+        while todo:
+            widget = todo.pop()
+            todo += widget.winfo_children()
+            if widget.winfo_class() == "TButton" and widget["text"] == text:
+                found = widget
+        found.invoke()
+        self.wait()
+
+    def test_repair_of_selected_sectors(self):
+        app, files = self.app, {"A.DAT": bytes(range(256)) * 40}
+        original = make_fat12(HD144, files)
+        app.demo = SimDrive(original, HD144, {2000: ("data", 0.0), 2600: ("data", 0.0)})
+        app.start_scan()
+        self.wait()
+        for marked, written in (({40, 2000}, [2000]), ({40, 41}, [40, 41])):    # bad ones first
+            app.map.mark(marked)
+            app.update_buttons()
+            self.assertEqual(app.buttons["sectors"]["text"], f"Repair selected ({len(written)})…")
+            app.demo.writes.clear()
+            app.start_sector_repair()
+            self.press("Repair")
+            self.assertEqual((app.demo.writes, app.scan.having(BAD)), (written, [2600]))
+        self.assertEqual(bytes(app.demo.image), original)
+
+    def test_format_on_a_drive_that_cannot_create_tracks(self):
+        app = self.app
+        app.demo = SimDrive(make_fat12(HD144, {"A.DAT": b"x" * 9000}), HD144, {34: ("data", 0.0)})
+        app.demo.formats_tracks = False
+        app.start_scan()
+        self.wait()
+        self.assertEqual(app.scan.having(BAD), [34])
+        app.start_format()
+        self.press("Format")
+        gui.messagebox.showerror.assert_not_called()
+        self.assertEqual((app.scan.having(BAD), app.scan.label), ([], "After FAT format"))
+        self.assertEqual((app.volume.files, app.demo.formatted), ([], []))
+
     def test_language_switch_keeps_the_scan(self):
         app = self.app
         app.start_scan()

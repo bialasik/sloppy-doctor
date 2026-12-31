@@ -74,14 +74,13 @@ Drive._fields_ = [
     ("read", CFUNCTYPE(c_int, c_void_p, c_int, c_int, c_void_p)),
     ("write", CFUNCTYPE(c_int, c_void_p, c_int, c_int, c_void_p)),
     ("format_track", CFUNCTYPE(c_int, c_void_p, Geo, c_int)),
-    ("format_disk", CFUNCTYPE(c_int, c_void_p, Geo)),
     ("lock", CFUNCTYPE(c_int, c_void_p)),
     ("set_retries", CFUNCTYPE(c_int, c_void_p, c_int)),
     ("geometry", CFUNCTYPE(c_int, c_void_p, POINTER(Geo))),
     ("set_geometry", CFUNCTYPE(None, c_void_p, Geo)),
     ("now", CFUNCTYPE(c_long, c_void_p)),
     ("close", CFUNCTYPE(None, c_void_p)),
-    ("largest", Geo), ("whole_only", c_int), ("fixed_format", c_int)]
+    ("largest", Geo), ("no_format", c_int), ("fixed_format", c_int)]
 
 OPERATIONS = ("detect", "scan", "rescue", "same_disk", "plan", "repair", "verify", "verify_sectors",
               "write_image", "low_format", "format_pool", "verify_format")

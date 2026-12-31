@@ -112,7 +112,6 @@ struct Drive {
     int (*read)(Drive *d, int lba, int count, BYTE *data);
     int (*write)(Drive *d, int lba, int count, const BYTE *data);
     int (*format_track)(Drive *d, Geo geo, int track);
-    int (*format_disk)(Drive *d, Geo geo);      /* only for drives with `whole_only` */
     int (*lock)(Drive *d);
     int (*set_retries)(Drive *d, int count);    /* returns the old count, or -1 */
     int (*geometry)(Drive *d, Geo *geo);        /* 0 when the disk is not recognized */
@@ -120,7 +119,7 @@ struct Drive {
     long (*now)(Drive *d);                      /* milliseconds */
     void (*close)(Drive *d);
     Geo largest;
-    int whole_only;                 /* formats only the whole disk at once, as macOS does */
+    int no_format;                  /* cannot create tracks (macOS): formatting writes every sector anew */
     int fixed_format;               /* reads only the format that the system recognized */
 };
 

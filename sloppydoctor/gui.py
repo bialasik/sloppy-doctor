@@ -740,7 +740,7 @@ class App:
         for index, on in ((0, not self.busy), (1, not self.busy), (3, not self.busy), (4, ready),
                           (6, ready and self.volume is not None)):
             self.menu.entryconfigure(index, state="normal" if on else "disabled")
-        picked = len(self.selected_problems()) if ready and self.scan.complete else 0
+        picked = len(self.sectors_to_repair()) if ready and self.scan.complete else 0
         forced = len(self.selected_problems(True)) if ready and self.scan.complete else 0
         allowed["sectors"] = picked > 0
         self.buttons["sectors"].configure(
@@ -987,6 +987,15 @@ class App:
         return sorted(i for i in self.map.marked if self.scan.status[i] in (WEAK, BAD)
                       and (retired or not (self.volume and self.volume.is_retired(i))))
 
+    def sectors_to_repair(self) -> list[int]:
+        """What "Repair selected" writes: the selected sectors that need repair or, when all of them
+        are good, every one of them, to refresh their contents."""
+        if self.scan is None:
+            return []
+        return self.selected_problems() or sorted(
+            i for i in self.map.marked if self.scan.status[i] == OK
+            and not (self.volume and self.volume.is_retired(i)))
+
     def _pick_sector(self, _lba: int | None):
         if self.map.scan is not self.scan:      # a scan is running, there is nothing to repair yet
             return
@@ -1113,7 +1122,8 @@ class App:
         self._dialog_buttons(dialog, body, tr("Repair"), go)
 
     def start_sector_repair(self):
-        scan, picked = self.scan, self.selected_problems()
+        scan, picked = self.scan, self.sectors_to_repair()
+        good = scan.status[picked[0]] == OK
         plan = engine.make_plan(scan)
         known = [i for i in picked if i not in plan.unknown]
         lost = [i for i in picked if i in plan.lost]
@@ -1122,8 +1132,8 @@ class App:
         dialog.title(tr("Repair selected sectors"))
         body = ttk.Frame(dialog, padding=16)
         body.pack()
-        ttk.Label(body, text=tr("Selected bad sectors: {0}", len(picked)),
-                  font=font(11, "bold")).pack(anchor="w")
+        ttk.Label(body, text=tr("Selected good sectors: {0}", len(picked)) if good else
+                  tr("Selected bad sectors: {0}", len(picked)), font=font(11, "bold")).pack(anchor="w")
         for i in picked[:10]:
             cyl, head, sector = scan.geo.chs(i)
             what = plan.volume.describe(i) if plan.volume else tr("contents unknown")
@@ -1134,8 +1144,10 @@ class App:
         if len(picked) > 10:
             ttk.Label(body, text=tr("and {0} more", len(picked) - 10)).pack(anchor="w")
         ttk.Label(body, wraplength=520, justify="left", text=(
-            tr("The program will write only these sectors and check each of them three times. It "
-               "will not format anything."))).pack(anchor="w", pady=(10, 0))
+            (tr("These sectors read without errors. Writing the same contents again refreshes the "
+                "magnetic recording.") + " " if good else "")
+            + tr("The program will write only these sectors and check each of them three times. It "
+                 "will not format anything."))).pack(anchor="w", pady=(10, 0))
         if blocked:
             ttk.Label(body, wraplength=520, justify="left", foreground="#b3261e", text=(
                 tr("FAT sectors unreadable in both copies will be skipped: {0}.", len(blocked)))
@@ -1261,8 +1273,10 @@ class App:
             say(tr("The system will store files only in the selected sectors. The rest will be "
                    "marked as unusable."))
         low = tk.BooleanVar(value=not good or whole and bool(faulty))
+        tracks = self.drive_box.get() == tr(DEMO) or Drive.formats_tracks
         box = ttk.Checkbutton(body, variable=low, command=lambda: refresh(), text=(
-            tr("First format the whole disk physically (from scratch, takes a few minutes)")))
+            tr("First format the whole disk physically (from scratch, takes a few minutes)") if tracks else
+            tr("First write every sector of the disk anew (takes a few minutes)")))
         box.pack(anchor="w", pady=(0, 2))
         box.state(["!disabled" if good else "disabled"])
         row = ttk.Frame(body)
@@ -1318,8 +1332,11 @@ class App:
                 # Writing a whole track once takes about 0.3 s on a real drive.
                 extra = round((number() + 1) * geo.tracks * 0.3 / 60)
                 summary.configure(foreground=INK, text=(
-                    tr("Every track gets new sectors, and the program checks all of them. The file "
-                       "system will use only those that hold data well")
+                    (tr("Every track gets new sectors, and the program checks all of them. The file "
+                        "system will use only those that hold data well") if tracks else
+                     tr("macOS cannot format disks physically, so the program erases every sector by "
+                        "writing it and then checks all of them. The file system will use only those "
+                        "that hold data well"))
                     + ("." if whole else tr(" and belong to the selection."))
                     + (tr(" Before the check, each track is written {0} times with alternating AA "
                           "/ 00 / 55 / FF patterns, which adds about {1} min.", number(), extra)

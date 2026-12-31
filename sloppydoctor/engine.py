@@ -389,7 +389,6 @@ class _Job:
             "write": lambda _, lba, count, data: guarded(
                 lambda: drive.write(lba, ctypes.string_at(data, count * SECTOR))),
             "format_track": lambda _, geo, track: guarded(lambda: drive.format_track(as_geometry(geo), track)),
-            "format_disk": lambda _, geo: guarded(lambda: drive.format_disk(as_geometry(geo))),
             "lock": lambda _: guarded(writable),
             "set_retries": set_retries, "geometry": geometry,
             "set_geometry": lambda _, geo: self._call(drive.set_geometry, as_geometry(geo)),
@@ -398,7 +397,7 @@ class _Job:
         }
         types = dict(native.Drive._fields_)
         out = native.Drive(_cut(drive.name, 16), largest=drive.largest_geometry().native,
-                           whole_only=not drive.formats_tracks, fixed_format=not drive.can_force,
+                           no_format=not drive.formats_tracks, fixed_format=not drive.can_force,
                            **{name: types[name](function) for name, function in functions.items()})
         self.keep.append(out)
         return out

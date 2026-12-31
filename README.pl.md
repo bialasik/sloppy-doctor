@@ -14,11 +14,15 @@ uruchomieniu:
 
 Język zmienisz na liście w prawym górnym rogu okna. Bez stacji możesz wybrać „Demo (symulowana dyskietka)”.
 
-**Windows czy macOS?** Jeśli możesz, wybierz Windows. Na macOS program nie sformatuje pojedynczej ścieżki (tylko
-całą dyskietkę) i nie odczyta dyskietki, której system nie rozpoznaje.
+**Windows czy macOS?** Jeśli możesz, wybierz Windows. Na macOS program nie sformatuje dyskietki fizycznie (zamiast tego
+[zapisuje od nowa wszystkie sektory](#formatowanie)) i nie odczyta dyskietki, której system nie rozpoznaje.
 
-**Co sprawdzono:** wersję 1.0.0 ze stacją USB Sony w Windows 11. Stacja wewnętrzna w Windows (od wersji 1.0.1)
-i stacja USB na Macu powinny działać, ale nikt ich jeszcze nie wypróbował.
+**Na Macu** stacja pojawia się na liście dopiero z dyskietką w środku: włóż ją i kliknij ⟳. O hasło administratora
+system pyta raz, przy pierwszym otwarciu dyskietki, a zgoda działa do zamknięcia programu.
+
+**Co sprawdzono:** wersję 1.0.0 ze stacją USB Sony w Windows 11, a na Macu z taką stacją samo skanowanie. Naprawę
+i formatowanie na Macu sprawdzono dotąd na symulowanej dyskietce i na RAM-dysku. Stacja wewnętrzna w Windows (od
+wersji 1.0.1) powinna działać, ale nikt jej jeszcze nie wypróbował.
 
 ## Windows 95, 98 i Me
 
@@ -42,7 +46,8 @@ niepotrzebną dyskietkę. Jeśli coś pójdzie nie tak, zgłoś to razem z treś
 1. **Skanuj** czyta całą dyskietkę i zapisuje jej kopię na komputerze. Niczego na niej nie zmienia.
 2. **Ratuj dane** wielokrotnie próbuje odczytać uszkodzone sektory. Też tylko czyta.
 3. **Naprawa** zapisuje na dyskietce. Wybierz najłagodniejszy sposób, który pomaga:
-   - **Napraw zaznaczone** nadpisuje tylko sektory wybrane na mapie albo na liście „Złe sektory”.
+   - **Napraw zaznaczone** nadpisuje tylko sektory wybrane na mapie albo na liście „Złe sektory”, choćby jeden.
+     Jeśli wszystkie są dobre, zapisuje ich treść ponownie, żeby ją odświeżyć (nie w wersji dla Windows 95/98).
    - **Napraw wszystkie** nadpisuje wszystkie złe i słabe sektory. Gdy to nie pomaga, formatuje ścieżkę
      i odtwarza jej treść.
    - **Tryb siłowy** jest dla sektorów, które przyjmują zapis, ale nie trzymają danych. Formatuje i nadpisuje ich
@@ -114,6 +119,9 @@ opornym sektorze najpierw wyczyść głowicę.
   oznaczona w FAT jako zła, więc system nic tam nie zapisze. Sektor 0 jest używany zawsze.
 - **Od zera:** każda ścieżka dostaje nowe sektory, program sprawdza je wszystkie i używa tylko tych, które trzymają
   dane. Działa też dla dyskietek pustych, ze zniszczonym początkiem i z innych systemów.
+- **Od zera na macOS:** sterowniki Apple dla stacji USB nie potrafią tworzyć ścieżek. Program czyści więc każdy sektor
+  zapisem i tak samo sprawdza całą dyskietkę. To naprawia sektory z uszkodzoną treścią, ale nie te z uszkodzonym
+  nagłówkiem, a dyskietka musi już mieć właściwy format. Pustą sformatuj najpierw w Windows.
 - **Z odświeżaniem powierzchni:** przed sprawdzeniem każda ścieżka jest wielokrotnie zapisywana na przemian wzorami
   `AA`/`00`/`55`/`FF`. To łagodniejszy tryb siłowy dla całej dyskietki.
 

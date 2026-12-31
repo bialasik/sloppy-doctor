@@ -1,11 +1,12 @@
 """Floppy drives on macOS: raw sectors through /dev/rdiskN.
 
 macOS gives programs no way to send commands to the drive. Compared with Windows there is no
-formatting of single tracks, no forcing of a format and no control over the drive's own retries.
+forcing of a format and no control over the drive's own retries. There is no physical formatting
+either: the system has a call for it (DKIOCFORMAT), but in Apple's drivers for USB drives
+(IOUSBMassStorageUFIDevice, IOSCSIBlockCommandsDevice) the functions behind it are empty.
 """
 from __future__ import annotations
 
-import ctypes
 import errno
 import fcntl
 import os
@@ -14,17 +15,38 @@ import re
 import socket
 import struct
 import subprocess
+import tempfile
 import time
 
-from .drive import DD720, FORMATS, HD144, SECTOR, DriveError, Geometry, SectorError, raise_for
+from .drive import FORMATS, HD144, SECTOR, DriveError, Geometry, SectorError, raise_for
 from .i18n import tr
 
-# From <sys/disk.h>: _IOR/_IOW/_IOWR('d', number, size).
+# From <sys/disk.h>: _IOR('d', number, size).
 GET_BLOCK_SIZE = 0x40000000 | 4 << 16 | ord("d") << 8 | 24
 GET_BLOCK_COUNT = 0x40000000 | 8 << 16 | ord("d") << 8 | 25
-FORMAT = 0x80000000 | 16 << 16 | ord("d") << 8 | 26
-GET_FORMAT_CAPACITIES = 0xC0000000 | 16 << 16 | ord("d") << 8 | 26
 SIZES = {geo.total * SECTOR for geo in FORMATS}
+
+# Disks belong to root. This loop runs as root for as long as the program is open and makes the user
+# the owner of the disks that the program names, so the system asks for the password only once.
+# Other programs of the same user could write to the pipe too, so the loop checks by itself that a
+# disk is a floppy in a USB drive. At the end the disks go back to root.
+OWNER = """
+exec 3< '{pipe}' || exit 1
+{{
+  given=
+  while read -r name <&3; do
+    case $name in disk[0-9]|disk[0-9][0-9]|disk[0-9][0-9][0-9]) ;; *) continue ;; esac
+    info=$(/usr/sbin/diskutil info -plist $name)
+    get() {{ printf %s "$info" | /usr/bin/plutil -extract "$1" raw -o - -; }}
+    case "$(get BusProtocol) $(get Internal) $(get WholeDisk) $(get IOKitSize)" in
+      {floppies}) ;;
+      *) continue ;;
+    esac
+    /usr/sbin/chown {user} /dev/$name /dev/r$name && given="$given /dev/$name /dev/r$name"
+  done
+  /usr/sbin/chown root $given
+}} > /dev/null 2>&1 &
+"""
 
 
 def _info(name: str) -> dict:
@@ -69,9 +91,59 @@ def _fail(e: OSError, path: str, lba: int | None = None, writing: bool = False):
     raise_for(code, lba)
 
 
+def _as_admin(script: str) -> subprocess.CompletedProcess:
+    """Runs a shell script as root. The system asks for an administrator password."""
+    return subprocess.run(
+        ["/usr/bin/osascript", "-e", "on run argv", "-e", "do shell script (item 1 of argv) with "
+         "prompt (item 2 of argv) with administrator privileges", "-e", "end run", script,
+         tr("Sloppy Doctor needs an administrator password to read and write floppy disks. It asks "
+            "once, and the permission lasts until you close the program.")],
+        capture_output=True, text=True)
+
+
+class _Owner:
+    """The program's end of the pipe to the OWNER loop, started when a disk first needs it."""
+
+    def __init__(self):
+        self.pipe: int | None = None
+        self.works = True
+
+    def start(self) -> bool:
+        with tempfile.TemporaryDirectory() as folder:       # only this user can look inside
+            path = os.path.join(folder, "disks")
+            os.mkfifo(path, 0o600)
+            # Open for reading too: otherwise this would wait for the loop. The loop ends when this
+            # end closes, also when the program crashes.
+            pipe = os.open(path, os.O_RDWR)
+            floppies = "|".join(f'"USB false true {size}"' for size in sorted({0} | SIZES))
+            done = _as_admin(OWNER.format(pipe=path, floppies=floppies, user=os.getuid()))
+        if not done.returncode:
+            self.pipe = pipe
+            return True
+        os.close(pipe)
+        if "-128" in done.stderr:           # the user pressed "Cancel"
+            raise_for(5)
+        return False
+
+    def take(self, name: str) -> bool:
+        """Makes the user the owner of a disk; False when that does not work on this system."""
+        if self.works and (self.pipe is not None or self.start()):
+            os.write(self.pipe, f"{name}\n".encode())
+            deadline = time.monotonic() + 20
+            while time.monotonic() < deadline:
+                if os.access(f"/dev/r{name}", os.R_OK | os.W_OK):
+                    return True
+                time.sleep(0.05)
+        self.works = False
+        return False
+
+
+_owner = _Owner()
+
+
 def _authorized_open(path: str, flags: int) -> int:
-    """Opens a disk through Apple's authopen: the system asks for an administrator password and
-    authopen sends the open file back over a socket."""
+    """Opens a disk through Apple's authopen, which asks for a password every time and sends the
+    open file back over a socket. Used only when the OWNER loop does not work."""
     ours, theirs = socket.socketpair()
     with ours:
         with theirs:
@@ -115,12 +187,20 @@ class Drive:
             if done.returncode:
                 _fail(OSError(errno.EBUSY, ""), self._path)
         flags = os.O_RDWR if self._write else os.O_RDONLY
-        try:
-            self._file = os.open(self._path, flags)
-        except OSError as e:
-            if e.errno not in (errno.EACCES, errno.EPERM):
-                _fail(e, self._path)
+        self._file = self._try_open(flags)
+        if self._file is None and _owner.take(self.name):
+            self._file = self._try_open(flags)
+        if self._file is None:
             self._file = _authorized_open(self._path, flags)
+
+    def _try_open(self, flags: int) -> int | None:
+        """None when the user has no permission yet."""
+        try:
+            return os.open(self._path, flags)
+        except PermissionError:
+            return None
+        except OSError as e:
+            _fail(e, self._path)
 
     def __enter__(self):
         return self
@@ -152,22 +232,9 @@ class Drive:
         size, count = self._number(GET_BLOCK_SIZE, "=I"), self._number(GET_BLOCK_COUNT, "=Q")
         return next((g for g in FORMATS if size == SECTOR and g.total == count), None)
 
-    def _capacities(self) -> list[int]:
-        """Sector counts that the drive can format this disk to."""
-        room = 32
-        buffer = ctypes.create_string_buffer(16 * room)
-        request = struct.pack("=QI4x", ctypes.addressof(buffer), room)
-        try:
-            reply = fcntl.ioctl(self._file, GET_FORMAT_CAPACITIES, request)
-        except OSError:
-            return []
-        count = struct.unpack("=QI4x", reply)[1]
-        entries = struct.iter_unpack("=QI4x", buffer.raw[:16 * min(count, room)])
-        return [blocks for blocks, size in entries if size == SECTOR]
-
     def largest_geometry(self) -> Geometry:
-        """Format that fits the disk type."""
-        return DD720 if max(self._capacities(), default=0) == DD720.total else HD144
+        """What to assume about a disk that the system does not recognize."""
+        return HD144
 
     def set_geometry(self, geo: Geometry) -> bool:
         return self.geometry() == geo
@@ -201,27 +268,3 @@ class Drive:
 
     def format_track(self, geo: Geometry, track: int):
         raise SectorError(50, track * geo.spt)
-
-    def format_disk(self, geo: Geometry):
-        """Formats the whole disk. The system then treats it as a new disk, maybe with a new
-        number, so it has to be found and opened again."""
-        if geo.total not in self._capacities():
-            raise SectorError(50, 0)
-        others = set(list_floppies()) - {self.name}
-        try:
-            fcntl.ioctl(self._file, FORMAT, struct.pack("=QI4x", geo.total, SECTOR))
-        except OSError as e:
-            if e.errno in (errno.ENOTTY, errno.ENOTSUP, errno.EINVAL):
-                raise SectorError(50, 0) from e
-            _fail(e, self._path)
-        os.close(self._file)
-        self._file = None
-        deadline = time.monotonic() + 30
-        while time.monotonic() < deadline:
-            time.sleep(1)
-            for name in list_floppies():
-                if name not in others and _size(_info(name)) == geo.total * SECTOR:
-                    self.name = name
-                    self._open()
-                    return
-        raise DriveError(tr("Drive {0} was not found. Check that it is connected.", self.name))

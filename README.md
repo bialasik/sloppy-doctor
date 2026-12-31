@@ -45,13 +45,15 @@ Use Windows if you can. It gives the program more control over the drive than ma
 |---|---|---|---|
 | Scan, rescue, rewrite sectors, format as FAT12 | yes | yes | yes |
 | Read disks that the system does not recognize | USB drives only | internal drives only | no |
-| Format a single track | yes | yes | no, only the whole disk |
-| USB floppy drive | version 1.0.0 tested with a Sony drive | may work if it has a driver, **not tested** | should work, **not tested** |
+| Physical formatting (new tracks) | yes | yes | no, [sectors are written anew instead](#formatting) |
+| USB floppy drive | version 1.0.0 tested with a Sony drive | may work if it has a driver, **not tested** | scanning tested with a Sony drive |
 | Internal drive on a floppy controller | should work from version 1.0.1, **not tested** | should work, **not tested** | no |
 
-On macOS the program has been tested only with the simulated disk and with a RAM disk the size of a floppy.
-Whether a particular USB floppy drive works at all depends on the version of macOS. The system asks for
-an administrator password whenever the program opens the disk. Reports are welcome.
+On macOS only scanning has been tried with a real drive so far. Repairing and formatting have been tested with the
+simulated disk and with a RAM disk the size of a floppy. Whether a particular USB floppy drive works at all depends
+on the version of macOS. The system asks for an administrator password once, when the program first opens a disk, and
+the permission lasts until you close the program. A drive appears on the list only while it holds a disk: insert one
+and click ⟳. Reports are welcome.
 
 ### Windows 95, 98 and Me
 
@@ -79,7 +81,9 @@ demo, then scan a disk that you do not need. Reports are welcome, best with the 
 1. **Scan** reads the whole disk and saves a copy of it on your computer. It changes nothing on the disk.
 2. **Rescue data** tries the bad sectors many more times. It only reads as well.
 3. **Repair** writes to the disk. Choose the gentlest option that works:
-   - **Repair selected** rewrites only the sectors you selected on the map or in the *Bad sectors* list.
+   - **Repair selected** rewrites only the sectors you selected on the map or in the *Bad sectors* list, even
+     a single one. If all of them are good, it writes their contents again to refresh them (not in the
+     Windows 95/98 version).
    - **Repair all** rewrites every bad and weak sector. If that does not help, it formats the track and
      puts its contents back.
    - **Force mode** is for sectors that accept a write but do not keep it. It formats and overwrites their
@@ -158,6 +162,9 @@ dirt off the surface. A scratch will not heal, so if a sector keeps failing, cle
 - **From scratch:** every track gets new sectors, the program checks them all, and the file system uses only
   those that hold data. This also works for blank disks, disks whose beginning is ruined, and disks from other
   systems.
+- **From scratch on macOS:** Apple's drivers for USB floppy drives cannot create tracks. The program erases every
+  sector by writing it instead, then checks the disk in the same way. This repairs sectors with damaged data, but not
+  those with a damaged header, and the disk must already have the right format. Format blank disks in Windows first.
 - **With a surface refresh:** before the check, each track is written many times with the
   [strong contrast patterns](#the-patterns). It is a gentler force mode for the whole disk.
 

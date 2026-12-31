@@ -898,7 +898,8 @@ static void run_repair(void)
     for (i = 0; i < total; i++) {
         int kind = R.plan.kind[i];
         target[i] = kind == P_FROM_FAT || kind == P_FROM_BOOT || kind == P_FREE ||
-                    (kind == P_WEAK && opt->fix_weak) || (kind == P_LOST && opt->overwrite_lost);
+                    (kind == P_WEAK && opt->fix_weak) || (kind == P_LOST && opt->overwrite_lost) ||
+                    (kind == P_NONE && opt->only);      /* good, but picked by hand: refresh it */
         /* Leave clusters marked as bad alone: somebody already found them faulty. */
         if (R.plan.vol && fat_is_retired(R.plan.vol, i)) target[i] = 0;
         if (opt->only && !opt->only[i]) target[i] = 0;
@@ -1024,18 +1025,53 @@ Scan *verify_sectors(const Scan *before, const Report *report, const BYTE *secto
 
 /* ---- writing whole disks */
 
+/* Remagnetizes a track: `writes` writes that alternate the sparsest and densest flux changes. Ends
+   with zeros: their dense pattern is the hardest to read, which makes the scan stricter.
+   Returns how many sectors accepted all the writes. */
+static int refresh_track(int first, int spt, int writes)
+{
+    static BYTE fill[MAX_SPT * SECTOR];
+    BYTE out[MAX_SPT];
+    int n, i, left = spt;
+    memset(out, 0, sizeof out);
+    for (n = 0; n <= writes && left && !cancelled(); n++) {
+        memset(fill, n == writes ? 0 : PATTERNS[n % 4].byte[0], spt * SECTOR);
+        if (left == spt && !write_at(first, spt, fill)) continue;
+        for (i = 0; i < spt; i++)               /* one sector rejects writes: refresh the others */
+            if (!out[i] && write_at(first + i, 1, fill)) { out[i] = 1; left--; }
+    }
+    return left;
+}
+
+/* Formatting on a drive that cannot create tracks: every sector is written anew, which is enough for a
+   disk that already has tracks of this format. Any other disk has to be formatted elsewhere. */
+static int rewrite_all(Geo geo, long whole, long share)
+{
+    char text[400];
+    Geo now;
+    int track, accepted = 0, possible = job.drive->geometry(job.drive, &now) && same_geo(now, geo);
+    for (track = 0; possible && track < TRACKS(geo); track++) {
+        if (cancelled()) return -1;
+        put(text, sizeof text, T("Writing cylinder {0}"), N(track / geo.heads));
+        show(share * track, whole * TRACKS(geo), text, 0, 0);
+        accepted += refresh_track(track * geo.spt, geo.spt, 0);
+        /* Without cylinder 0 there is no file system, and a blank disk would refuse writes for hours. */
+        if (track == geo.heads - 1) possible = accepted > 0;
+    }
+    if (!possible) {
+        put(text, sizeof text, T("This disk is not formatted as {0} yet, and macOS cannot create new tracks. Format it "
+                                 "once in Windows. After that it can also be formatted here."), format_name(geo));
+        fatal(E_DRIVE, text);
+    }
+    return 0;
+}
+
 /* Formats every track. Returns 0, the code of an unsupported function, or -1 when stopped. */
 static int format_all(Geo geo, long whole, long share, int name_side)
 {
     char text[200];
     int track, e;
-    if (job.drive->whole_only) {
-        if (cancelled()) return -1;
-        show(0, 1, T("Formatting the whole disk. This cannot be stopped."), 0, 0);
-        e = job.drive->format_disk(job.drive, geo);
-        if (e && !is_media_code(e) && !UNSUPPORTED(e)) raise_for(e);
-        return e;
-    }
+    if (job.drive->no_format) return rewrite_all(geo, whole, share);
     for (track = 0; track < TRACKS(geo); track++) {
         if (cancelled()) return -1;
         if (name_side) put(text, sizeof text, T("Formatting cylinder {0}, side {1}"), N(track / geo.heads), N(track % geo.heads));
@@ -1077,22 +1113,6 @@ int write_image(BYTE *image, Geo geo, int format_first)
     free(finish());
     scan_free(blank);
     return failed;
-}
-
-/* Remagnetizes a track: `writes` writes that alternate the sparsest and densest flux changes. Ends
-   with zeros: their dense pattern is the hardest to read, which makes the scan stricter. */
-static void refresh_track(int first, int spt, int writes)
-{
-    static BYTE fill[MAX_SPT * SECTOR];
-    BYTE out[MAX_SPT];
-    int n, i, left = spt;
-    memset(out, 0, sizeof out);
-    for (n = 0; n <= writes && left && !cancelled(); n++) {
-        memset(fill, n == writes ? 0 : PATTERNS[n % 4].byte[0], spt * SECTOR);
-        if (left == spt && !write_at(first, spt, fill)) continue;
-        for (i = 0; i < spt; i++)               /* one sector rejects writes: refresh the others */
-            if (!out[i] && write_at(first + i, 1, fill)) { out[i] = 1; left--; }
-    }
 }
 
 /* Physically formats the whole disk: every track gets new headers and sectors. Also works for new

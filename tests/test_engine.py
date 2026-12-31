@@ -234,6 +234,17 @@ class RepairTest(unittest.TestCase):
         report, after = run([info.lbas[0]], overwrite_lost=True)
         self.assertEqual(after.lost, {info.lbas[0]})
 
+    def test_selected_good_sectors_are_refreshed(self):
+        """Only when picked by hand: a repair of the whole disk leaves good sectors alone."""
+        lba = BY_NAME["FILE3.DAT"].lbas[0]
+        drive = sim()
+        _, report, _ = cycle(drive)
+        self.assertEqual((report.rewritten, drive.writes), ([], []))
+        before = scan_disk(drive, HD144)
+        report = repair(drive, before, Options(allow_format=False, only=frozenset([0, lba, FREE])))
+        self.assertEqual((report.rewritten, drive.writes), ([0, lba, FREE], [0, lba, FREE]))
+        self.assertEqual(bytes(drive.image), IMAGE)
+
     def test_selected_sector_can_be_retired_without_format(self):
         lba = BY_NAME["FILE4.DAT"].lbas[0]
         drive = sim({lba: ("dead", 0.4), FREE: ("data", 0)}, seed=3)
@@ -563,23 +574,43 @@ class UnrecognizedDiskTest(unittest.TestCase):
                 low_format(drive, scan)
             self.assertEqual((drive.formatted, bytes(drive.image)), ([], IMAGE))
 
-    def test_drive_that_formats_only_whole_disks(self):
-        """macOS cannot format single tracks."""
-        blank = {i: ("header", 0) for i in range(HD144.total)}
-        drive = sim(blank)
+    def test_drive_that_cannot_create_tracks(self):
+        """macOS: formatting writes every sector anew."""
+        drive = sim({40: ("data", 0), 77: ("dead", 0), 500: ("header", 0)})
         drive.formats_tracks = False
         steps = []
-        fresh = low_format(drive, Scan(HD144), refresh=4, progress=lambda part, *_: steps.append(part))
-        self.assertEqual((set(fresh.status), steps), ({OK}, sorted(steps)))
-        drive = sim(blank)
-        drive.formats_tracks = False
-        self.assertEqual(write_image(drive, IMAGE, HD144, True), 0)
+        fresh = low_format(drive, scan_disk(drive, HD144), refresh=4,
+                           progress=lambda part, *_: steps.append(part))
+        self.assertEqual((fresh.having(BAD), fresh.having(WEAK), steps), ([77, 500], [], sorted(steps)))
+        self.assertEqual((drive.formatted, set(fresh.data)), ([], {0}))
+        layout, dropped = format_pool(drive, fresh, fresh.having(OK))
+        self.assertEqual((dropped, scan_disk(drive, HD144).volume().is_retired(500)), ([], True))
+        self.assertEqual(write_image(drive := self.trackless(), IMAGE, HD144, True), 0)
         self.assertEqual(bytes(drive.image), IMAGE)
-        drive = sim({FREE: ("header", 0), FREE + 100: ("soft", 0)})
-        drive.formats_tracks = False
+        drive = self.trackless({FREE: ("header", 0), FREE + 100: ("soft", 0)})
         _, report, after = cycle(drive, force=8)
         self.assertEqual((report.revived, report.defects), ([FREE + 100], [FREE]))
         self.assertEqual((drive.formatted, contents(after)), ([], FILES))
+
+    def trackless(self, faults=None):
+        drive = sim(faults)
+        drive.formats_tracks = False
+        return drive
+
+    def test_stop_while_writing_every_sector_anew(self):
+        drive = self.trackless()
+        with self.assertRaisesRegex(DriveError, "was stopped"):
+            low_format(drive, Scan(HD144), cancel=lambda: len(drive.writes) >= 100)
+        self.assertLess(len(drive.writes), 100 + 18)
+
+    def test_disk_without_tracks_needs_another_system(self):
+        blank = self.trackless({i: ("header", 0) for i in range(HD144.total)})
+        for drive, geo in ((blank, HD144), (self.trackless(), DD720)):
+            for work in (lambda: low_format(drive, Scan(geo)),
+                         lambda: write_image(drive, bytes(geo.total * 512), geo, True)):
+                with self.assertRaisesRegex(DriveError, f"not formatted as {geo.name} yet"):
+                    work()
+                self.assertEqual(drive.writes, [])
 
     def test_unsupported_format_is_reported(self):
         drive = sim()

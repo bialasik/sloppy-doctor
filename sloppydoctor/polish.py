@@ -27,6 +27,10 @@ POLISH = {
         "Dyskietka jest zabezpieczona przed zapisem. Zasłoń okienko blokady w rogu dyskietki i "
         "spróbuj ponownie.",
     "The system denied access to the drive.": "System odmówił dostępu do stacji.",
+    "Sloppy Doctor needs an administrator password to read and write floppy disks. It asks once, "
+    "and the permission lasts until you close the program.":
+        "Sloppy Doctor potrzebuje hasła administratora, by czytać i zapisywać dyskietki. Pyta raz, "
+        "a zgoda działa do zamknięcia programu.",
     "Simulation": "Symulacja",
     "weak": "słabe",
     "Not enough memory for the buffer.": "Brak pamięci na bufor.",
@@ -119,8 +123,10 @@ POLISH = {
     "Formatting was stopped. The disk does not hold complete data now.":
         "Przerwano formatowanie. Dyskietka nie zawiera teraz pełnych danych.",
     "Formatting cylinder {0}": "Formatuję cylinder {0}",
-    "Formatting the whole disk. This cannot be stopped.":
-        "Formatuję całą dyskietkę. Tego nie da się zatrzymać.",
+    "This disk is not formatted as {0} yet, and macOS cannot create new tracks. Format it once in "
+    "Windows. After that it can also be formatted here.":
+        "Ta dyskietka nie jest jeszcze sformatowana jako {0}, a macOS nie potrafi utworzyć nowych "
+        "ścieżek. Sformatuj ją raz w Windows. Potem da się ją formatować także tutaj.",
     "This drive cannot format tracks. Format the disk with your system's own tool, then write the "
     "image without formatting.":
         "Ta stacja nie obsługuje formatowania. Sformatuj dyskietkę narzędziem systemowym i nagraj "
@@ -336,6 +342,11 @@ POLISH = {
     "Repair": "Napraw",
     "Repair selected sectors": "Napraw zaznaczone sektory",
     "Selected bad sectors: {0}": "Zaznaczone złe sektory: {0}",
+    "Selected good sectors: {0}": "Zaznaczone dobre sektory: {0}",
+    "These sectors read without errors. Writing the same contents again refreshes the magnetic "
+    "recording.":
+        "Te sektory czytają się bez błędów. Ponowne nagranie tej samej treści odświeża zapis "
+        "magnetyczny.",
     "contents unknown": "zawartość nieznana",
     ", contents not recovered": ", treść nieodzyskana",
     "{0}  (cylinder {1}, side {2}, sector {3}): {4}{5}":
@@ -379,6 +390,8 @@ POLISH = {
         "z użycia.",
     "First format the whole disk physically (from scratch, takes a few minutes)":
         "Najpierw sformatuj fizycznie całą dyskietkę (od zera, kilka minut)",
+    "First write every sector of the disk anew (takes a few minutes)":
+        "Najpierw zapisz od nowa każdy sektor dyskietki (kilka minut)",
     "Refresh the surface with strong contrast, writes per track:":
         "Odśwież powierzchnię mocnym kontrastem, zapisów na ścieżkę:",
     "Skip sectors that are bad or weak now: {0}":
@@ -399,6 +412,11 @@ POLISH = {
     "only those that hold data well":
         "Każda ścieżka dostanie nowe sektory, a program sprawdzi je wszystkie. System plików "
         "powstanie tylko z tych, które dobrze trzymają dane",
+    "macOS cannot format disks physically, so the program erases every sector by writing it and "
+    "then checks all of them. The file system will use only those that hold data well":
+        "macOS nie potrafi formatować dyskietek fizycznie, więc program wyczyści każdy sektor "
+        "zapisem, a potem sprawdzi je wszystkie. System plików powstanie tylko z tych, które "
+        "dobrze trzymają dane",
     " and belong to the selection.": " i należą do zaznaczonej puli.",
     " Before the check, each track is written {0} times with alternating AA / 00 / 55 / FF "
     "patterns, which adds about {1} min.":

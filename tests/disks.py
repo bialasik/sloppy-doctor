@@ -102,7 +102,7 @@ class SimDrive:
         self.write_protected = write_protected
         self.format_wipes_all = False       # a driver that ignores the track number
         self.format_supported = True
-        self.formats_tracks = True          # False: only the whole disk at once, as on macOS
+        self.formats_tracks = True          # False: as on macOS, which cannot create tracks
         self.can_force = True
         self.recognized = True              # False: the drive reads only after a format is forced
         self.unplug_after: int | None = None
@@ -186,13 +186,6 @@ class SimDrive:
         if not self.format_supported or not self.formats_tracks:
             raise SectorError(50, track * geo.spt)
         self._format(geo, track)
-
-    def format_disk(self, geo: Geometry):
-        self.check_writable()
-        if not self.format_supported:
-            raise SectorError(50, 0)
-        for track in range(geo.tracks):
-            self._format(geo, track)
 
     def _format(self, geo: Geometry, track: int):
         self._spend(0.4)

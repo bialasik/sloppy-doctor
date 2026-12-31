@@ -1,12 +1,15 @@
-**New: a version for Windows 95, 98 and Me.** It is one small file with the same functions as the other versions. It
-has not been run on a real Windows 95 or 98 computer yet, so start with the demo and then with a disk that you do not
-need.
+This version is about **macOS**. The Windows programs change only a little.
 
-**Internal floppy drives on Windows 10 / 11:** version 1.0.0 worked only with USB drives. This version reads the disk
-through Windows when a drive does not accept direct commands. It has not been tested with a real internal drive yet.
+**Formatting on macOS works now.** Version 1.0.1 always said that the drive could not format the disk as 1.44 MB, even
+when the disk was fine: Apple's drivers for USB floppy drives have no physical formatting. The program now writes every
+sector anew, checks the whole disk and creates the file system. The disk must already have the right format, so
+a blank one has to be formatted once in Windows.
 
-**One engine:** all versions now share the same code for scanning, repairing and formatting, so they give the same
-results.
+**One password on macOS.** The system asks for an administrator password once, when the program first opens a disk, and
+not every time. The permission covers only floppies in USB drives and ends when you close the program.
+
+**Repair of any sector you pick (macOS and Windows 10 / 11).** *Repair selected* used to work only for bad and weak
+sectors. If all the selected sectors are good, it now writes their contents again to refresh them.
 
 | System | File |
 |---|---|
@@ -16,7 +19,8 @@ results.
 
 The files are unsigned, so current systems show a warning the first time. The README explains how to open them.
 
-**macOS:** USB drives only, and not tested with a real one yet. Single tracks cannot be formatted there, and
-disks that macOS does not recognize cannot be read. Use Windows if you can.
+**Not tested yet:** the Windows 95/98/Me version on a real computer of that age, and internal floppy drives on any
+system. On macOS, formatting and repair were tested with a simulated disk and a RAM disk. Start with a disk that you do
+not need.
 
 Reports are welcome, best with the contents of the *Log* tab.

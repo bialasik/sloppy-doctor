@@ -1,9 +1,14 @@
 import os
 import subprocess
 import sys
+import tempfile
+import time
 import unittest
+from pathlib import Path
+from unittest import mock
 
-from sloppydoctor.drive import DD720, HD144, DriveError, SectorError, WriteProtected
+from sloppydoctor.drive import DD720, HD144, SECTOR, AccessDenied, DriveError, SectorError, WriteProtected
+from sloppydoctor.engine import BAD, OK, Options, Scan, format_pool, low_format, repair, scan_disk, verify_sectors
 
 if sys.platform == "darwin":
     from sloppydoctor import macos
@@ -38,9 +43,6 @@ class MacDriveOnRamDiskTest(unittest.TestCase):
     def test_other_sizes(self):
         with macos.Drive(self.attach(DD720.total)) as drive:
             self.assertEqual(drive.geometry(), DD720)
-            with self.assertRaises(SectorError) as caught:
-                drive.format_disk(DD720)            # a RAM disk cannot be formatted
-            self.assertEqual(caught.exception.code, 50)
         with macos.Drive(self.attach(4096)) as drive:
             self.assertIsNone(drive.geometry())
 
@@ -52,7 +54,7 @@ class MacDriveOnRamDiskTest(unittest.TestCase):
             self.assertFalse(macos.is_floppy(USB_FLOPPY | change), change)
         info = macos._info(self.attach(HD144.total))
         self.assertTrue(macos.is_floppy(info | {"BusProtocol": "USB", "Internal": False}), info)
-        self.assertEqual(macos.list_floppies(), [])
+        self.assertNotIn(self.attach(HD144.total), macos.list_floppies())
 
     def test_errors(self):
         with self.assertRaises(DriveError):
@@ -63,6 +65,78 @@ class MacDriveOnRamDiskTest(unittest.TestCase):
         drive._writable = False
         with self.assertRaises(WriteProtected):
             drive.check_writable()
+
+    def test_format_and_repair_of_single_sectors(self):
+        with macos.Drive(self.attach(HD144.total), write=True) as drive:
+            drive.write(500, os.urandom(18 * SECTOR))
+            fresh = low_format(drive, Scan(HD144))
+            self.assertEqual((set(fresh.status), set(fresh.data)), ({OK}, {0}))
+            format_pool(drive, fresh, range(HD144.total))
+            scan = scan_disk(drive, HD144)
+            self.assertEqual(scan.volume().files, [])
+            scan.status[34] = BAD
+            report = repair(drive, scan, Options(allow_format=False, only=frozenset([34, 100])))
+            self.assertEqual(report.rewritten, [34, 100])
+            self.assertEqual(set(verify_sectors(drive, scan, report, [34, 100]).status), {OK})
+
+    def owner(self, returncode=0, stderr="", **changes):
+        """The loop that gives disks to the user, but run without root; it only logs its commands."""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.log, self.asked, owner = Path(folder.name) / "log", 0, macos._Owner()
+        self.log.touch()
+
+        def run(script):
+            self.asked += 1
+            if returncode:
+                return subprocess.CompletedProcess([], returncode, "", stderr)
+            for old, new in ({"/usr/sbin/chown": f"echo >> '{self.log}'"} | changes).items():
+                self.assertIn(old, script)
+                script = script.replace(old, new)
+            return subprocess.run(["/bin/sh", "-c", script], capture_output=True, text=True, timeout=20)
+        patch = mock.patch.object(macos, "_as_admin", run)
+        patch.start()
+        self.addCleanup(patch.stop)
+        return owner
+
+    def logged(self, lines):
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline and len(self.log.read_text().splitlines()) < lines:
+            time.sleep(0.05)
+        return self.log.read_text().splitlines()
+
+    def test_password_is_needed_once(self):
+        first, second, user = self.attach(HD144.total), self.attach(DD720.total), os.getuid()
+        owner = self.owner(USB="Disk Image")
+        for name in (first, second, first):
+            self.assertTrue(owner.take(name))
+        given = [f"{user} /dev/{name} /dev/r{name}" for name in (first, second, first)]
+        self.assertEqual((self.logged(3), self.asked), (given, 1))
+        os.close(owner.pipe)                    # the program has ended
+        back = " ".join(line.removeprefix(f"{user} ") for line in given)
+        self.assertEqual(self.logged(4)[3:], [f"root {back}"])
+
+    def test_only_floppies_are_given_away(self):
+        """Any program of the same user can write to the pipe."""
+        name, large = self.attach(HD144.total), self.attach(4096)
+        owner = self.owner()                    # a RAM disk is not a USB disk
+        self.assertTrue(owner.start())
+        os.write(owner.pipe, f"{name}\ndisk0\ndisk0s1\n../disk0\n$(id)\n;id\n\n".encode())
+        os.close(owner.pipe)
+        self.assertEqual(self.logged(1), ["root"])
+        owner = self.owner(USB="Disk Image")
+        self.assertTrue(owner.start())
+        os.write(owner.pipe, f"disk0\n{large}\n".encode())
+        os.close(owner.pipe)
+        self.assertEqual(self.logged(1), ["root"])
+
+    def test_refused_password(self):
+        with self.assertRaises(AccessDenied):
+            self.owner(1, "execution error: User canceled. (-128)").take("disk99")
+        owner = self.owner(1, "execution error: something else (-1)")
+        self.assertFalse(owner.take("disk99"))  # authopen takes over, and this is not tried again
+        self.assertFalse(owner.take("disk99"))
+        self.assertEqual(self.asked, 1)
 
     @unittest.skipUnless(os.environ.get("CI"), "changes who may open disks, so only on a CI machine")
     def test_opening_through_authopen(self):
