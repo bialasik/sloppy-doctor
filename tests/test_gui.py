@@ -221,6 +221,9 @@ class AppTest(unittest.TestCase):
         app, original = self.app, make_fat12(HD144, {"A.DAT": bytes(range(256)) * 400})
         app.demo = SimDrive(original, HD144, {100: ("soft", 0.0), 2000: ("soft", 0.0)})
         self.assertEqual(app.buttons["force"].state(), ("disabled",))
+        deadline = time.monotonic() + 10
+        while not app.map.cells and time.monotonic() < deadline:    # Windows gives the window its size later
+            app.root.update()
         app.map._press(Event(*app.map.middle(100)))
         self.assertEqual((app.map.marked, app.buttons["force"]["text"]), ({100}, "Force mode (1)…"))
         self.assertEqual((app.buttons["force"].state(), app.buttons["repair"].state()), ((), ("disabled",)))
