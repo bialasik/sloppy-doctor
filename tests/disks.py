@@ -78,6 +78,46 @@ def make_fat12(geo: Geometry, files: dict[str, bytes], label: str = "DEMO") -> b
     return bytes(image)
 
 
+def mount_on_mac(image: bytearray, geo: Geometry, number: int):
+    """What macOS writes to a disk just by mounting it: a log in the folder .fseventsd. Every mount
+    puts a file with a new number in a new cluster, removes the previous one and touches the FAT."""
+    spc, root_entries, _, spf = STANDARD[geo]
+    root = (1 + 2 * spf) * SECTOR
+    data = root + root_entries * 32
+    fat = int.from_bytes(image[SECTOR:(1 + spf) * SECTOR], "little")
+    count = (len(image) - data) // (spc * SECTOR)
+
+    def free() -> int:
+        return next(c for c in range(2, count + 2) if not fat >> 12 * c & 0xFFF)
+
+    def offset(cluster: int) -> int:
+        return data + (cluster - 2) * spc * SECTOR
+
+    def dirent(name: bytes, attr: int, start: int, size: int = 0) -> bytes:
+        return name + bytes([attr]) + bytes(14) + struct.pack("<HI", start, size)
+    short, entries = b"FSEVEN~1   ", range(root, data, 32)
+    found = next((i for i in entries if image[i:i + 11] == short), None)
+    if found is None:
+        folder = free()
+        fat |= 0xFFF << 12 * folder
+        check = 0
+        for c in short:
+            check = ((check & 1) << 7 | check >> 1) + c & 0xFF
+        wide = ".fseventsd".encode("utf-16-le") + bytes(2) + b"\xFF" * 4
+        found = next(i for i in entries if not image[i]) + 32
+        image[found - 32:found] = (b"\x41" + wide[:10] + b"\x0F\0" + bytes([check]) + wide[10:22] + bytes(2)
+                                   + wide[22:26])
+        image[found:found + 32] = dirent(short, 0x12, folder)
+        image[offset(folder):offset(folder) + 64] = dirent(b".          ", 0x10, folder) + dirent(b"..         ", 0x10, 0)
+    folder = int.from_bytes(image[found + 26:found + 28], "little")
+    log = offset(folder) + 64
+    new, old = free(), int.from_bytes(image[log + 26:log + 28], "little")
+    fat = (fat | 0xFFF << 12 * new) & ~((0xFFF if old else 0) << 12 * old)
+    image[log:log + 32] = dirent(b"%08d   " % number, 0x20, new, 400)
+    image[offset(new):offset(new) + 400] = random.Random(number).randbytes(400)
+    image[SECTOR:root] = fat.to_bytes(spf * SECTOR, "little") * 2
+
+
 class SimDrive:
     """A floppy disk in memory with faults that behave like real ones.
 

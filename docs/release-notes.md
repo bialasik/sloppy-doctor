@@ -1,15 +1,24 @@
-This version is about **macOS**. The Windows programs change only a little.
+**Repairs no longer stop with a false "this is not the disk that was scanned".** macOS writes its own files to a floppy
+every time it mounts one, and the program mistook that for another disk. It now compares your files instead. If only the
+system's files have changed, it reads those places again, updates the saved copy and goes on with the repair.
 
-**Formatting on macOS works now.** Version 1.0.1 always said that the drive could not format the disk as 1.44 MB, even
-when the disk was fine: Apple's drivers for USB floppy drives have no physical formatting. The program now writes every
-sector anew, checks the whole disk and creates the file system. The disk must already have the right format, so
-a blank one has to be formatted once in Windows.
+**Force mode without a scan.** If you know which spot is bad, choose the disk type, select the sectors on the empty map
+and click *Force mode*. The program first reads their tracks and the start of the disk and saves a copy, so only the
+sectors that cannot be read lose their contents.
 
-**One password on macOS.** The system asks for an administrator password once, when the program first opens a disk, and
-not every time. The permission covers only floppies in USB drives and ends when you close the program.
+**Worn sectors are reported honestly.** A sector that was overwritten with zeros could later be shown as good. It is now
+marked as *working, contents lost*.
 
-**Repair of any sector you pick (macOS and Windows 10 / 11).** *Repair selected* used to work only for bad and weak
-sectors. If all the selected sectors are good, it now writes their contents again to refresh them.
+**Windows 95 / 98 / Me: important fixes.** The program has now been run on Windows 98 SE in an emulator, and that
+showed errors. If you use version 1.0.1 or 1.0.2, please update:
+
+- After a repair Windows could answer from its memory instead of reading the disk, so dead sectors passed for repaired.
+- Blank disks could not be formatted.
+- When the first sector is unreadable, Windows 98 refuses to read the whole disk. The program took such a disk for
+  a blank one and suggested formatting it. Now it explains the problem, and repair and force mode write nothing.
+- Formatting a scanned disk could crash the program.
+
+A repair now starts a few seconds later, because the program checks the disk more carefully first.
 
 | System | File |
 |---|---|
@@ -19,8 +28,8 @@ sectors. If all the selected sectors are good, it now writes their contents agai
 
 The files are unsigned, so current systems show a warning the first time. The README explains how to open them.
 
-**Not tested yet:** the Windows 95/98/Me version on a real computer of that age, and internal floppy drives on any
-system. On macOS, formatting and repair were tested with a simulated disk and a RAM disk. Start with a disk that you do
-not need.
+**Not tested yet:** the changes in this version with a real floppy drive (they were tested with simulated disks and in
+an emulator), the Windows 95/98/Me version on a real computer of that age, and internal floppy drives on current
+systems. Start with a disk that you do not need.
 
 Reports are welcome, best with the contents of the *Log* tab.

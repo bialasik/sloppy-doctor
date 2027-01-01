@@ -20,6 +20,8 @@ typedef struct {
     int have_old, changed;
     int method;             /* formatting: 0 = not known yet, 1 = MS-DOS, 2 = BIOS */
     int asked, wrong;       /* MS-DOS calls: whether the driver takes the disk for another format */
+    int kept, aside;        /* the cylinder that Windows holds in memory, and one to read instead */
+    BYTE seen[MAX_SECTORS]; /* sectors that the next read would get from memory */
     DWORD last;
 } Drive9x;
 
@@ -118,6 +120,7 @@ static int transfer_bios(Drive9x *d, int function, int lba, int count, const BYT
         }
         int13(d, 0, 0, 0, 0, 0, NULL);                  /* a reset is required after every error */
         if (status == 0x03) return 19;
+        if (status == 0x0A) return function == 3 ? 29 : 30;     /* Windows 98 says this about any bad sector */
         if (count > 1 && (status == 0x01 || status == 0x09 || status == NO_SERVICE)) return -1;
         if (status == 0x06) {                           /* reported once after a disk is inserted */
             if (d->used && d->writing) return 1110;
@@ -181,14 +184,52 @@ static int transfer_dos(Drive9x *d, int write, int lba, int count, const BYTE *d
     return dos_error(r.eax);
 }
 
+static int lock9x(Drive *base);
+static void force9x(Drive *base, Geo geo);
+
+/* Windows answers from memory when it can. Measured on Windows 98 SE: INT 13h keeps the last cylinder,
+   INT 25h the whole disk, and even a ruined sector seems to hold what was just written to it. So
+   before a sector is read again, Windows has to forget it. */
+static void forget(Drive9x *d, int cyl)
+{
+    BYTE data[SECTOR];
+    memset(d->seen, 0, sizeof d->seen);
+    if (d->bios) {                          /* another cylinder takes the place of this one */
+        if (d->aside == cyl || d->aside < 0 || d->aside >= d->geo.cyls) d->aside = cyl ? cyl - 1 : 1;
+        if (spot13(d, 2, d->aside * d->geo.heads * d->geo.spt, 1, data)) {
+            int13(d, 0, 0, 0, 0, 0, NULL);  /* this works too, but the next time try a better place */
+            d->aside = (d->aside + 7) % d->geo.cyls;
+        }
+    } else {                                /* the end of a lock for formatting means a new disk */
+        int locked = d->locks, format_lock = d->format_lock;
+        if (!locked && !ioctl(0x4A, d->unit + 1, NULL, 0)) d->locks++;
+        if (!format_lock && !ioctl(0x4A, d->unit + 1, NULL, 4)) d->locks++;
+        for (; d->locks > 0; d->locks--) ioctl(0x6A, d->unit + 1, NULL, 0);
+        if (locked) lock9x(&d->base);
+        if (format_lock && !ioctl(0x4A, d->unit + 1, NULL, 4)) d->locks++;
+        if (d->changed) ioctl(0x40, d->unit + 1, &d->now, 0);
+    }
+}
+
+/* Called before each transfer within a track. */
+static void avoid_memory(Drive9x *d, int write, int lba, int count)
+{
+    int cyl = lba / d->geo.spt / d->geo.heads;
+    if (d->bios && cyl != d->kept) memset(d->seen, 0, sizeof d->seen);
+    if (!write && memchr(d->seen + lba, 1, count)) forget(d, cyl);
+    d->kept = cyl;
+}
+
 static int transfer(Drive9x *d, int write, int lba, int count, const BYTE *data)
 {
     while (count > 0) {
         int run = d->geo.spt - lba % d->geo.spt, e;
         if (run > count) run = count;
         if (run > d->chunk) run = d->chunk;
+        avoid_memory(d, write, lba, run);
         e = d->bios ? transfer_bios(d, write ? 3 : 2, lba, run, data) : transfer_dos(d, write, lba, run, data);
         if (e < 0) { d->chunk = d->chunk > 8 ? 8 : 1; continue; }
+        if (!e || write) memset(d->seen + lba, 1, run);
         if (e) return e == 1 ? 31 : e;
         lba += run;
         count -= run;
@@ -234,9 +275,7 @@ static int format9x(Drive *base, Geo geo, int track)
         d->format_lock = 1;
         if (!ioctl(0x4A, d->unit + 1, NULL, 4)) d->locks++;
     }
-    d->geo = geo;
-    set_params(d, geo);
-    d->asked = 0;
+    force9x(base, geo);
     if (d->method != 2) {
         FormatBlock block;
         BYTE before[SECTOR];
@@ -246,12 +285,21 @@ static int format9x(Drive *base, Geo geo, int track)
         block.cylinder = (WORD)cyl;
         block.tracks = 1;
         if (!d->method) readable = !read9x(base, first, 1, before);
+        /* Windows 98 forgets the parameters when it fails to read a blank disk, and then refuses. */
+        set_params(d, geo);
         e = ioctl(0x42, d->unit + 1, &block, 0);
+        if (e == 5 && d->changed) {
+            d->now.track_sectors = 0;
+            set_params(d, geo);
+            e = ioctl(0x42, d->unit + 1, &block, 0);
+        }
         d->last = GetTickCount();
+        memset(d->seen + first, 1, geo.spt);
         if (e == 19 || e == 21) return e;
         if (d->method) return e >= 23 && e <= 31 ? e : e ? 31 : 0;
         /* Some versions report success without touching the disk (KB 174569 describes that for track
-           reads and writes), so trust this method only after the contents have really changed. */
+           reads and writes), so trust this method only after the contents have really changed. A track
+           that was empty before looks the same after formatting: then the BIOS gets a try too. */
         if (!e && !read9x(base, first, 1, data) && (!readable || memcmp(before, data, SECTOR))) {
             d->method = 1;
             return 0;
@@ -269,9 +317,12 @@ static int format9x(Drive *base, Geo geo, int track)
     for (i = 0; ; i++) {
         e = int13(d, 5, geo.spt, cyl, head, 1, fields);
         d->last = GetTickCount();
+        d->kept = cyl;
+        memset(d->seen + first, 1, geo.spt);
         if (!e) break;
         int13(d, 0, 0, 0, 0, 0, NULL);
         if (e == 0x01 || e == NO_SERVICE) return claimed ? 0 : 50;
+        if (claimed) return 0;                                  /* the check that follows will tell */
         if (i == 2 || e == 0x03) return bios_error(e);
     }
     d->method = 2;
@@ -297,8 +348,10 @@ static int retries9x(Drive *d, int count) { return -1; }
 
 static void force9x(Drive *d, Geo geo)
 {
-    ((Drive9x *)d)->geo = geo;
-    ((Drive9x *)d)->asked = 0;
+    Drive9x *own = (Drive9x *)d;
+    if (!same_geo(own->geo, geo)) memset(own->seen, 1, sizeof own->seen);      /* the numbers mean other places now */
+    own->geo = geo;
+    own->asked = 0;
 }
 
 static long now9x(Drive *d)
@@ -391,6 +444,7 @@ Drive *vwin32_open(char letter, int write)
     sprintf(d->base.name, "%c:", letter);
     d->base.read = read9x; d->base.write = write9x; d->base.format_track = format9x;
     d->base.lock = lock9x; d->base.set_retries = retries9x; d->base.geometry = geometry9x;
+    d->base.needs_boot = 1;                         /* measured on Windows 98 SE, both with INT 13h and INT 25h */
     d->base.set_geometry = force9x; d->base.now = now9x; d->base.close = close9x;
     d->unit = letter - 'A';
     d->writing = write;
@@ -401,6 +455,7 @@ Drive *vwin32_open(char letter, int write)
     type = floppy_type(d->unit, &d->old);
     d->have_old = d->old.bpb[1] == 2;               /* 512 bytes per sector: the block was filled in */
     d->base.largest = FORMATS[type == 1 ? 2 : type == 0 || type == 2 ? 1 : 0];
+    d->kept = d->aside = -1;
     if (d->unit < 2) {
         d->bios = 1;
         e = read9x(&d->base, 0, 1, data);
@@ -421,6 +476,7 @@ Drive *vwin32_open(char letter, int write)
             fatal(E_DRIVE, T("There is no disk in the drive, or the drive is not ready."));
         }
     }
+    if (!d->bios) memset(d->seen, 1, sizeof d->seen);       /* from before, for example from Explorer */
     d->used = d->asked = 0;
     return &d->base;
 }

@@ -93,6 +93,10 @@ class Scan:
     def complete(self) -> bool:
         return UNREAD not in self.status
 
+    def covers(self, other: "Scan") -> bool:
+        """Whether everything that was read in the other scan was read here too."""
+        return all(now != UNREAD or was == UNREAD for now, was in zip(self.status, other.status))
+
     @property
     def unreadable(self) -> set[int]:
         return set(self.having(BAD, UNREAD))
@@ -314,9 +318,11 @@ class _Job:
             raise ERRORS[kind](self.request.error.decode("utf-8", "replace")) from self.problem
         return self.request
 
-    def result(self, operation: str) -> Scan:
+    def result(self, operation: str) -> Scan | None:
         """Runs an operation that returns a scan: the same object that `on_start` got."""
         pointer = self.run(operation).result
+        if not pointer:
+            return None
         try:
             if self.scan is None:
                 return taken(pointer)
@@ -453,9 +459,10 @@ def scan_disk(drive, geo: Geometry, retries: int = 3, label: str = "Scan",
                 passes=passes, base=base, tracks=_flags(tracks, native.MAX_TRACKS)).result("scan")
 
 
-def check_same_disk(drive, scan: Scan):
-    """Prevents writing the data of one disk to another."""
-    _Job(drive, scan=scan).run("same_disk")
+def check_same_disk(drive, scan: Scan) -> bool:
+    """Prevents writing the data of one disk to another. Returns whether the system has changed
+    something on this disk since the scan."""
+    return bool(_Job(drive, scan=scan).run("same_disk").count)
 
 
 def rescue(drive, scan: Scan, passes: int = 10, progress: Progress = _quiet,
@@ -541,6 +548,16 @@ def repair(drive, scan: Scan, options: Options, progress: Progress = _quiet,
     return Report.taken(_Job(drive, progress, cancel, scan=scan, options=options.native).run("repair").report)
 
 
+def renew(drive, scan: Scan, options: Options, retries: int = 3, progress: Progress = _quiet,
+          cancel: Callable[[], bool] = _never, on_start: Callable[[Scan], None] | None = None) -> Scan | None:
+    """A copy of the disk that can be safely written back to it, for repair() and the formatting
+    functions. Reads again what the system has changed since the scan and, for force mode without a full
+    scan, the tracks it needs. None means that `scan` is good as it is. When stopped, the result is not
+    complete and must not be used."""
+    return _Job(drive, progress, cancel, on_start, scan=scan, options=options.native,
+                retries=retries).result("renew")
+
+
 def describe_report(report: Report, options: Options) -> str:
     return text(lib.describe_report, byref(report.native), byref(options.native))
 
@@ -564,13 +581,15 @@ def verify_sectors(drive, before: Scan, report: Report, sectors, retries: int = 
 # --------------------------------------------------------------------------- writing whole disks
 
 def write_image(drive, image: bytes, geo: Geometry, format_first: bool,
-                progress: Progress = _quiet, cancel: Callable[[], bool] = _never) -> int:
-    """Writes a whole image to a disk. Returns the number of sectors that could not be written."""
+                progress: Progress = _quiet, cancel: Callable[[], bool] = _never, only=None) -> int:
+    """Writes a whole image to a disk, or just the tracks that have all their sectors in `only`.
+    Returns the number of sectors that could not be written."""
     if len(image) != geo.total * SECTOR:
         raise DriveError(tr("The image size does not match the disk format."))
     buffer = ctypes.create_string_buffer(bytes(image), len(image))
     return _Job(drive, progress, cancel, geo=geo.native, image=ctypes.addressof(buffer),
-                count=int(format_first)).run("write_image").count
+                count=int(format_first),
+                sectors=_flags(range(geo.total) if only is None else only)).run("write_image").count
 
 
 def low_format(drive, scan: Scan, retries: int = 3, progress: Progress = _quiet,

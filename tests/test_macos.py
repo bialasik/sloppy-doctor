@@ -8,7 +8,9 @@ from pathlib import Path
 from unittest import mock
 
 from sloppydoctor.drive import DD720, HD144, SECTOR, AccessDenied, DriveError, SectorError, WriteProtected
-from sloppydoctor.engine import BAD, OK, Options, Scan, format_pool, low_format, repair, scan_disk, verify_sectors
+from sloppydoctor.engine import (BAD, OK, DiskChanged, Options, Scan, check_same_disk, format_pool, low_format, renew,
+                                 repair, scan_disk, verify_sectors)
+from tests.disks import make_fat12
 
 if sys.platform == "darwin":
     from sloppydoctor import macos
@@ -78,6 +80,30 @@ class MacDriveOnRamDiskTest(unittest.TestCase):
             report = repair(drive, scan, Options(allow_format=False, only=frozenset([34, 100])))
             self.assertEqual(report.rewritten, [34, 100])
             self.assertEqual(set(verify_sectors(drive, scan, report, [34, 100]).status), {OK})
+
+    def test_repair_of_a_disk_that_the_system_has_mounted(self):
+        """macOS writes to every disk that it mounts, which must not look like another disk."""
+        name, files = self.attach(HD144.total), {"A.DAT": os.urandom(30_000), "DIR\\B.DAT": os.urandom(5_000)}
+        image, changed = make_fat12(HD144, files), 0
+        with macos.Drive(name, write=True) as drive:
+            for lba in range(0, HD144.total, 18):
+                drive.write(lba, image[lba * SECTOR:(lba + 18) * SECTOR])
+            scan = scan_disk(drive, HD144)
+        for lba in (40, 2000, 41):                      # closing the drive has mounted the disk
+            with macos.Drive(name, write=True) as drive:
+                if check_same_disk(drive, scan):
+                    changed += 1
+                    with self.assertRaises(DiskChanged):
+                        repair(drive, scan, Options())
+                options = Options(allow_format=False, only=frozenset([lba]))
+                copy = renew(drive, scan, options) or scan
+                report = repair(drive, copy, options)
+                self.assertEqual(report.rewritten, [lba])
+                scan = verify_sectors(drive, copy, report, [lba])
+            volume = scan.volume()
+            self.assertEqual({f.path: volume.read_file(f) for f in volume.files
+                              if not f.is_dir and f.path[0] != "."}, files)
+        self.assertGreater(changed, 0)
 
     def owner(self, returncode=0, stderr="", **changes):
         """The loop that gives disks to the user, but run without root; it only logs its commands."""

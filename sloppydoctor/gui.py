@@ -9,11 +9,12 @@ import tempfile
 import threading
 import tkinter as tk
 import traceback
+from dataclasses import replace
 from pathlib import Path
 from tkinter import filedialog, font as tkfont, messagebox, ttk
 
 from . import engine, store
-from .drive import FORMATS, SECTOR, AccessDenied, DriveError, Geometry, WriteProtected
+from .drive import FORMATS, HD144, SECTOR, AccessDenied, DriveError, Geometry, WriteProtected
 from .engine import (BAD, LOST, OK, RETIRED, UNREAD, WEAK, DemoDrive, Options, Scan, looks, pool_layout,
                      standard_root)
 from .hardware import Drive, list_floppies
@@ -481,7 +482,7 @@ class App:
         self._build()
         self.refresh_drives()
         self.refresh_history()
-        self.update_buttons()
+        self.show_scan(None)
         root.protocol("WM_DELETE_WINDOW", self.close)
         root.after(50, self._poll)
 
@@ -507,6 +508,7 @@ class App:
                                        values=[tr("detect")] + [geo.name for geo in FORMATS])
         self.format_box.current(0)
         self.format_box.pack(side="left", padx=4)
+        self.format_box.bind("<<ComboboxSelected>>", lambda _e: self.change_format())
         ttk.Label(bar, text=tr("Tries per sector:")).pack(side="left", padx=(14, 0))
         self.retries = tk.IntVar(value=3)
         ttk.Spinbox(bar, from_=1, to=50, width=4, textvariable=self.retries).pack(side="left", padx=4)
@@ -647,6 +649,11 @@ class App:
         for disk in (self.map, *self.compare_maps):
             disk.set_view(self.view.get())
 
+    def change_format(self):
+        """Without a scan the map shows an empty disk of the chosen format."""
+        if self.scan is None and not self.busy:
+            self.show_scan(None)
+
     def change_language(self):
         """Builds the window again in the chosen language. The scan, settings and log stay."""
         code = list(LANGUAGES)[self.language_box.current()]
@@ -735,13 +742,13 @@ class App:
     def update_buttons(self):
         ready = self.scan is not None and not self.busy
         damaged = ready and self.scan.complete and bool(self.scan.having(BAD, WEAK))
-        allowed = {"scan": not self.busy, "stop": self.busy, "repair": damaged, "force": damaged,
+        forced = 0 if self.busy else len(self.sectors_to_force())
+        allowed = {"scan": not self.busy, "stop": self.busy, "repair": damaged, "force": damaged or forced > 0,
                    "rescue": ready and bool(self.scan.having(BAD))}
         for index, on in ((0, not self.busy), (1, not self.busy), (3, not self.busy), (4, ready),
                           (6, ready and self.volume is not None)):
             self.menu.entryconfigure(index, state="normal" if on else "disabled")
         picked = len(self.sectors_to_repair()) if ready and self.scan.complete else 0
-        forced = len(self.selected_problems(True)) if ready and self.scan.complete else 0
         allowed["sectors"] = picked > 0
         self.buttons["sectors"].configure(
             text=tr("Repair selected ({0})…", picked) if picked else tr("Repair selected…"))
@@ -753,7 +760,7 @@ class App:
         self.buttons["format"].configure(text=tr("Format FAT ({0})…", pool) if pool else tr("Format FAT…"))
         for widget in (self.reset_button, self.language_box):
             widget.state(["disabled" if self.busy else "!disabled"])
-        self.pick_button.state(["!disabled" if ready else "disabled"])
+        self.pick_button.state(["disabled" if self.busy else "!disabled"])
         for key, on in allowed.items():
             self.buttons[key].state(["!disabled" if on else "disabled"])
 
@@ -823,6 +830,8 @@ class App:
                     self.headline.configure(text=tr("Reading…"))
                     self.files.delete(*self.files.get_children())
                     self.tabs.select(0)
+                elif kind == "log":
+                    self.log(args[0])
                 elif kind == "done":
                     latest = None
                     self._finish()
@@ -920,16 +929,17 @@ class App:
     def _scanned(self, scan: Scan):
         self.show_scan(scan)
         self.refresh_history()
-        if scan.complete:
+        if scan.name:
             self.log(tr("{0}  {1} ({2}, {3}): {4}  Copy: {5}", scan.created, tr(scan.label), tr(scan.source),
                         scan.geo.name, self.headline["text"], store.HISTORY / f"{scan.name}.img"))
         else:
             self.status.configure(text=tr("Scan stopped. Repairing needs a complete scan."))
 
-    def show_scan(self, scan: Scan | None):
+    def show_scan(self, scan: Scan | None, geo: Geometry | None = None):
+        """Without a scan the map shows an empty disk, so that sectors can be selected for force mode."""
         self.scan = scan
         self.volume = scan.volume() if scan else None
-        self.map.show(scan, self.volume)
+        self.map.show(scan or Scan(geo or self.chosen_geometry() or HD144), self.volume)
         self.files.delete(*self.files.get_children())
         self.problems.delete(*self.problems.get_children())
         self.update_buttons()
@@ -973,19 +983,24 @@ class App:
         return {i for i in lbas if self.problems.exists(str(i))}
 
     def pick(self, what: str):
-        total = range(self.scan.geo.total)
-        self.map.mark({"good": self.scan.having(OK), "all": total,
-                       "side0": [i for i in total if self.scan.geo.chs(i)[1] == 0],
-                       "side1": [i for i in total if self.scan.geo.chs(i)[1] == 1],
+        scan = self.map.scan
+        total = range(scan.geo.total)
+        self.map.mark({"good": scan.having(OK), "all": total,
+                       "side0": [i for i in total if scan.geo.chs(i)[1] == 0],
+                       "side1": [i for i in total if scan.geo.chs(i)[1] == 1],
                        "invert": set(total) - self.map.marked, "none": ()}[what])
         self._pick_sector(None)
 
-    def selected_problems(self, retired: bool = False) -> list[int]:
-        """Selected sectors that need repair; those marked as unusable only on request."""
+    def selected_problems(self) -> list[int]:
+        """Selected sectors that need repair, without those marked as unusable."""
         if self.scan is None:
             return []
         return sorted(i for i in self.map.marked if self.scan.status[i] in (WEAK, BAD)
-                      and (retired or not (self.volume and self.volume.is_retired(i))))
+                      and not (self.volume and self.volume.is_retired(i)))
+
+    def sectors_to_force(self) -> list[int]:
+        """Selected sectors that are bad, weak or not read yet: force mode does not need a scan."""
+        return sorted(i for i in self.map.marked if self.map.scan.status[i] != OK)
 
     def sectors_to_repair(self) -> list[int]:
         """What "Repair selected" writes: the selected sectors that need repair or, when all of them
@@ -997,7 +1012,7 @@ class App:
             and not (self.volume and self.volume.is_retired(i)))
 
     def _pick_sector(self, _lba: int | None):
-        if self.map.scan is not self.scan:      # a scan is running, there is nothing to repair yet
+        if self.busy:                           # a scan is running, there is nothing to repair yet
             return
         rows = sorted(self._listed(self.map.marked))
         self.files.selection_set(())
@@ -1178,11 +1193,12 @@ class App:
     # ---- force mode
 
     def start_force(self):
-        scan, picked = self.scan, self.selected_problems(True)
+        scan, picked = self.scan or self.map.scan, self.sectors_to_force()
         chosen = picked or scan.having(BAD, WEAK)
         geo, plan = scan.geo, engine.make_plan(scan)
         tracks = sorted({i // geo.spt for i in chosen})
-        losing = [i for i in sorted(plan.unknown) if i // geo.spt in tracks]
+        losing = [i for i in sorted(plan.unknown) if i // geo.spt in tracks and scan.status[i] == BAD]
+        can_format = self.drive_box.get() == tr(DEMO) or Drive.formats_tracks
         dialog = tk.Toplevel(self.root)
         dialog.title(tr("Force mode"))
         body = ttk.Frame(dialog, padding=16)
@@ -1191,12 +1207,20 @@ class App:
         def say(text, color=INK, **kw):
             ttk.Label(body, text=text, wraplength=560, justify="left", foreground=color, **kw
                       ).pack(anchor="w", pady=(0, 6))
-        say(tr("Selected bad sectors: {0}, tracks: {1}", len(chosen), len(tracks)) if picked else
+        say(tr("Selected sectors: {0}, tracks: {1}", len(chosen), len(tracks)) if not scan.complete else
+            tr("Selected bad sectors: {0}, tracks: {1}", len(chosen), len(tracks)) if picked else
             tr("All bad sectors: {0}, tracks: {1}",
                len(chosen), len(tracks)), font=font(11, "bold"))
+        if not scan.complete:
+            say(tr("The disk was not scanned. The program will first read these tracks and save a copy of "
+                   "them, so only the sectors that cannot be read will lose their contents."))
         say(tr("Each of these tracks will be formatted and overwritten with different bit "
                "patterns, {0} writes per round, until all its sectors hold data or the rounds run "
-               "out. No sector will be marked as unusable.", engine.WRITES_PER_SERIES))
+               "out. No sector will be marked as unusable.", engine.WRITES_PER_SERIES)
+            if can_format and scan.complete else
+            tr("Each of these tracks will be overwritten with different bit patterns, {0} writes per "
+               "round, until all its sectors hold data or the rounds run out. No sector will be marked "
+               "as unusable.", engine.WRITES_PER_SERIES))
         say(tr("The other sectors of these tracks are restored from the saved copy at the end, "
                "even if you press \"Stop\"."))
         if losing:
@@ -1218,6 +1242,14 @@ class App:
                             (True, tr("Strong contrast only: AA / 00 / 55 / FF"))):
             ttk.Radiobutton(body, text=text, variable=contrast, value=value
                             ).pack(anchor="w", pady=(6 if not value else 0, 2))
+        # Without a full copy there would be nothing to restore if the drive erased more than one track.
+        formatting = tk.BooleanVar(value=scan.complete)
+        if can_format and not scan.complete:
+            ttk.Checkbutton(body, variable=formatting, text=(
+                tr("Also format these tracks (helps when the drive cannot find a sector)"))
+                            ).pack(anchor="w", pady=(6, 2))
+            say(tr("Some drives may erase other tracks while formatting, and without a scan there is no copy "
+                   "of them."), INK2)
 
         def number() -> int:
             try:
@@ -1232,9 +1264,10 @@ class App:
         estimate()
 
         def go():
-            options = Options(force=number(), contrast=contrast.get(), only=frozenset(chosen))
+            options = Options(allow_format=formatting.get(), force=number(), contrast=contrast.get(),
+                              only=frozenset(chosen))
             dialog.destroy()
-            self._repair(scan, options)
+            self._repair(scan, options, bool(picked))
         self._dialog_buttons(dialog, body, tr("Bombard"), go)
 
     # ---- formatting within selected sectors
@@ -1371,17 +1404,21 @@ class App:
         choice, tries = self.drive_box.get(), self.tries()
 
         def work():
-            if scan.complete and not scan.name:
-                store.save(scan)
             with self.open_drive(choice, True, scan.geo) as drive:
                 base, chosen = scan, pool
-                if low:
-                    try:
-                        base = engine.low_format(drive, scan, tries, self.progress,
+                try:
+                    if scan.complete:
+                        base = self._renew(drive, scan, Options(only=frozenset()), tries)
+                        if base is None:
+                            return self._stopped
+                    if low:
+                        base = engine.low_format(drive, base, tries, self.progress,
                                                  self.cancel.is_set, self.scan_started, times)
-                    except engine.DiskChanged:
-                        return None
-                    chosen = pool & set(base.having(OK))
+                        chosen = pool & set(base.having(OK))
+                except engine.DiskChanged:
+                    if not low:
+                        raise
+                    return None
                 try:
                     layout, dropped = engine.format_pool(drive, base, chosen, self.progress,
                                                          self.cancel.is_set)
@@ -1398,6 +1435,9 @@ class App:
             return layout, dropped, after
 
         def done(result):
+            if callable(result):
+                result()
+                return
             if result is None:
                 if messagebox.askyesno(APP, tr("The disk in the drive is not the one that was "
                                                "scanned.\n\nFormat it from scratch without "
@@ -1432,44 +1472,95 @@ class App:
             (messagebox.showwarning if wrong else messagebox.showinfo)(APP, text)
         self.run_job(work, done, writing=True)
 
-    def _repair(self, scan: Scan, options: Options):
-        choice, tries = self.drive_box.get(), self.tries()
+    def _renew(self, drive, scan: Scan, options: Options, tries: int) -> Scan | None:
+        """The copy of the disk that the next step relies on, saved to a file. None when stopped."""
+        fresh = engine.renew(drive, scan, options, tries, self.progress, self.cancel.is_set,
+                             self.scan_started)
+        if self.cancel.is_set():
+            return None
+        if fresh and scan.complete:
+            self.queue.put(("log", tr("The system has changed something on this disk since the scan, so the "
+                                      "changed parts were read again.")))
+        fresh = fresh or scan
+        fresh.source = fresh.source or drive.name       # an empty map belongs to no drive
+        if not fresh.name:
+            store.save(fresh)
+        return fresh
+
+    def _stopped(self):
+        self.show_scan(self.scan)
+        self.refresh_history()
+        self.status.configure(text=tr("Stopped. Nothing was written to the disk."))
+
+    def _repair(self, scan: Scan, options: Options, picked: bool = False):
+        """Repairs the disk and checks the result. `scan` may be empty in force mode; `picked` means
+        that the user selected the sectors, so they make sense also on a disk that was not scanned."""
+        choice, tries, forced = self.drive_box.get(), self.tries(), self.chosen_geometry()
         passes = 3 if self.thorough.get() else 1
+        detect = not scan.having(OK, WEAK, BAD) and forced != scan.geo
 
         def work():
-            if not scan.name:
-                store.save(scan)
-            with self.open_drive(choice, True, scan.geo) as drive:
-                report = engine.repair(drive, scan, options, self.progress, self.cancel.is_set)
+            with self.open_drive(choice, True, None if detect else scan.geo) as drive:
+                if detect:
+                    geo, found = engine.detect_format(drive, self.progress, self.cancel.is_set)
+                    if found and geo != scan.geo:
+                        return lambda: self._other_format(geo)
+                    drive.set_geometry(scan.geo)
+                try:
+                    copy = self._renew(drive, scan, options, tries)
+                except engine.DiskChanged:
+                    if not (options.force and picked):
+                        raise
+                    return lambda: self._other_disk(scan.geo, options)
+                if copy is None:
+                    return self._stopped
+                report = engine.repair(drive, copy, options, self.progress, self.cancel.is_set)
                 if report.cancelled and not options.force:
-                    return report, None
+                    return copy, report, None
                 # Force mode puts the contents back when stopped, so the result is worth showing.
                 self.cancel.clear()
                 self.writing = False
                 if options.only is not None:
-                    after = engine.verify_sectors(drive, scan, report, options.only, tries,
+                    after = engine.verify_sectors(drive, copy, report, options.only, tries,
                                                   self.progress, self.cancel.is_set,
                                                   self.scan_started)
                 else:
-                    after = engine.verify(drive, scan, report, tries, self.progress,
+                    after = engine.verify(drive, copy, report, tries, self.progress,
                                           self.cancel.is_set, self.scan_started, passes)
-            if after.complete:
+            if after.covers(copy):
                 store.save(after)
-            return report, after
+            return copy, report, after
 
         def done(result):
-            report, after = result
+            if callable(result):
+                result()
+                return
+            copy, report, after = result
             text = engine.describe_report(report, options)
             self.log(text)
-            if after is None or not after.complete:
+            if after is None or not after.covers(copy):
                 self.show_scan(None)
                 messagebox.showwarning(APP, text + tr("\n\nWork was stopped before the result was "
                                                       "checked. Scan the disk again."))
                 return
             self._scanned(after)
-            self.select_comparison(scan, after)
+            self.select_comparison(copy, after)
             messagebox.showinfo(APP, text)
         self.run_job(work, done, writing=True)
+
+    def _other_format(self, geo: Geometry):
+        """The sectors were selected on a map of a different format, so they mean other places."""
+        self.show_scan(None, geo)
+        messagebox.showinfo(APP, tr("This is a {0} disk, and the map showed a different format. Nothing was "
+                                    "written. The map is right now, so select the sectors again.", geo.name))
+
+    def _other_disk(self, geo: Geometry, options: Options):
+        self.show_scan(self.scan)
+        if messagebox.askyesno(APP, tr("The disk in the drive is not the one that was scanned.\n\nRun "
+                                       "force mode on the selected sectors anyway? The program will first "
+                                       "read their tracks and save a copy of them."),
+                               icon="warning", default="no"):
+            self._repair(Scan(geo), replace(options, allow_format=False), True)
 
     # ---- files and images
 
@@ -1506,6 +1597,14 @@ class App:
         messagebox.showerror(APP, tr("This file is not a complete 720 KB, 1.2 MB or 1.44 MB "
                                      "disk image."))
         return None
+
+    def _part_of_disk(self, path: Path) -> list[int] | None:
+        """The sectors that an image from the history really holds, or None when it holds all of them."""
+        try:
+            scan = store.load(path.with_suffix(".json"))
+        except (OSError, ValueError):       # not from the history: a plain image
+            return None
+        return None if scan.complete else scan.having(OK, WEAK, BAD)
 
     def read_to_image(self):
         path = self._ask_image(filedialog.asksaveasfilename, tr("Where should the image be saved?"),
@@ -1550,7 +1649,13 @@ class App:
             return
         image, geo = loaded
         choice, tries = self.drive_box.get(), self.tries()
-        answer = messagebox.askyesnocancel(
+        part = self._part_of_disk(path)
+        if part and not messagebox.askokcancel(
+                APP, tr("The image {0} holds only {1} sectors, because the rest of that disk was not "
+                        "scanned. Only they will be written to the disk in drive {2}. Make sure that it is "
+                        "the same disk.", path.name, len(part), choice), icon="warning", default="cancel"):
+            return
+        answer = False if part else messagebox.askyesnocancel(
             APP, tr("Everything on the disk in drive {0} will be replaced with the image {1} "
                     "({2}).\n\nFormat the disk first?\n\nYes: format and write (new or damaged "
                     "disk)\nNo: write only\nCancel: do nothing",
@@ -1560,7 +1665,7 @@ class App:
 
         def work():
             with self.open_drive(choice, write=True) as drive:
-                engine.write_image(drive, image, geo, answer, self.progress, self.cancel.is_set)
+                engine.write_image(drive, image, geo, answer, self.progress, self.cancel.is_set, part)
                 self.writing = False
                 after = engine.scan_disk(drive, geo, tries, "After writing", self.progress,
                                          self.cancel.is_set, self.scan_started)
@@ -1573,7 +1678,7 @@ class App:
             if not after.complete:
                 return
             wrong = sum(after.sector(i) != image[i * SECTOR:(i + 1) * SECTOR]
-                        for i in range(geo.total))
+                        for i in part or range(geo.total))
             if wrong:
                 messagebox.showwarning(APP, tr("Sectors that do not match the image: {0}. Use "
                                                "another disk.", wrong))

@@ -69,6 +69,12 @@ POLISH = {
     "Cannot confirm that this is the same disk: none of the check sectors is readable.":
         "Nie da się potwierdzić, że to ta sama dyskietka: żaden sektor kontrolny nie jest "
         "czytelny.",
+    "Windows cannot read any sector of this disk, so nothing was written. When the first sector is "
+    "damaged, Windows 95, 98 and Me refuse to read the rest, even if it is fine. Try to scan the "
+    "disk on a newer Windows or on a Mac.":
+        "Windows nie może odczytać żadnego sektora tej dyskietki, więc nic nie zapisano. Gdy "
+        "uszkodzony jest pierwszy sektor, Windows 95, 98 i Me nie pozwalają czytać reszty, nawet "
+        "jeśli jest dobra. Spróbuj zeskanować dyskietkę w nowszym Windowsie albo na Macu.",
     "Pass {0} of {1}, sector {2} (recovered: {3})": "Próba {0} z {1}, sektor {2} (odzyskano {3})",
     "Sector recovered": "Odzyskano sektor",
     "This drive cannot format single tracks, so that step was skipped.":
@@ -77,6 +83,10 @@ POLISH = {
     "saved before the repair: use \"Write IMG to disk\".":
         "{0}\n\nPraca przerwana w trakcie odtwarzania ścieżki {1}/{2}. Jej treść jest bezpieczna "
         "w zapisanym stanie „przed naprawą”: użyj „Nagraj IMG na dyskietkę”.",
+    "Formatting one track on this drive also erases others. Only the tracks that had been read were "
+    "restored, because the disk was not scanned. Further formatting was turned off.":
+        "Stacja przy formatowaniu jednej ścieżki kasuje także inne. Przywrócono tylko wcześniej odczytane "
+        "ścieżki, bo dyskietka nie była skanowana. Dalsze formatowanie wyłączono.",
     "Formatting one track on this drive also erases others. The whole disk was rewritten from the "
     "saved copy, and further formatting was turned off.":
         "Stacja przy formatowaniu jednej ścieżki kasuje także inne. Całą dyskietkę zapisano "
@@ -174,6 +184,7 @@ POLISH = {
     "contents changed": "zmieniona treść",
     "none": "brak",
     "unreadable sectors: {0}": "nieczytelne: {0} sekt.",
+    "sectors not read: {0}": "nieodczytane: {0} sekt.",
     "lost sectors: {0}": "utracone: {0} sekt.",
     "broken FAT chain": "urwany łańcuch FAT",
     "These scans come from disks with different formats.":
@@ -282,6 +293,17 @@ POLISH = {
         "Stacja nie znalazła na tej dyskietce żadnych sektorów PC. Jest niesformatowana, "
         "rozmagnesowana albo z innego systemu (np. Amiga, C64, stary Mac).\n\nSformatować ją od "
         "zera jako FAT?",
+    "Windows cannot read any sector of this disk.\n\nIt may be unformatted, demagnetized or from "
+    "another system (such as an Amiga, a C64 or an old Mac). But it may also be a good disk with "
+    "only the first sector damaged, because Windows 95, 98 and Me then refuse to read the rest. If "
+    "it may hold anything you need, try to scan it on a newer Windows or on a Mac first.\n\nFormat "
+    "it from scratch as FAT? Everything on it will be lost.":
+        "Windows nie może odczytać żadnego sektora tej dyskietki.\n\nMoże być niesformatowana, "
+        "rozmagnesowana albo z innego systemu (np. Amiga, C64, stary Mac). Może to też być dobra "
+        "dyskietka z uszkodzonym tylko pierwszym sektorem, bo Windows 95, 98 i Me nie pozwalają "
+        "wtedy czytać reszty. Jeśli może na niej być coś potrzebnego, najpierw spróbuj zeskanować "
+        "ją w nowszym Windowsie albo na Macu.\n\nSformatować ją od zera jako FAT? Wszystko, co na "
+        "niej jest, przepadnie.",
     "{0}  {1} ({2}, {3}): {4}  Copy: {5}": "{0}  {1} ({2}, {3}): {4}  Kopia: {5}",
     "Scan stopped. Repairing needs a complete scan.":
         "Skan przerwany. Naprawa wymaga pełnego skanu.",
@@ -309,6 +331,8 @@ POLISH = {
     "Rescue": "Ratuj",
     "Cancel": "Anuluj",
     "After rescue": "Po ratowaniu",
+    "Updated scan": "Uaktualniony skan",
+    "Partial scan": "Częściowy skan",
     "Recovered sectors: {0}.\nStill unreadable: {1}.":
         "Odzyskane sektory: {0}.\nNadal nieczytelne: {1}.",
     "Repair disk": "Napraw dyskietkę",
@@ -363,6 +387,35 @@ POLISH = {
     "If rewriting does not help, mark these areas as unusable (this also changes the FAT)":
         "Jeśli nadpisanie nie pomoże, wyłącz te miejsca z użycia (zmienia też tablicę FAT)",
     "Force mode": "Tryb siłowy",
+    "Selected sectors: {0}, tracks: {1}": "Zaznaczone sektory: {0}, ścieżki: {1}",
+    "The disk was not scanned. The program will first read these tracks and save a copy of them, so only "
+    "the sectors that cannot be read will lose their contents.":
+        "Dyskietka nie była skanowana. Program najpierw odczyta te ścieżki i zapisze ich kopię, więc "
+        "treść stracą tylko sektory, których nie da się odczytać.",
+    "Each of these tracks will be overwritten with different bit patterns, {0} writes per round, until all "
+    "its sectors hold data or the rounds run out. No sector will be marked as unusable.":
+        "Każda z tych ścieżek będzie nadpisywana różnymi wzorami bitów, po {0} zapisy w serii, aż "
+        "wszystkie jej sektory zaczną trzymać dane albo skończą się serie. Żaden sektor nie zostanie "
+        "wyłączony z użycia.",
+    "Also format these tracks (helps when the drive cannot find a sector)":
+        "Sformatuj też te ścieżki (pomaga, gdy stacja nie znajduje sektora)",
+    "Some drives may erase other tracks while formatting, and without a scan there is no copy of them.":
+        "Niektóre stacje mogą przy formatowaniu skasować też inne ścieżki, a bez skanu nie ma ich kopii.",
+    "The system has changed something on this disk since the scan, so the changed parts were read again.":
+        "System zmienił coś na tej dyskietce po skanie, więc zmienione miejsca odczytano ponownie.",
+    "Stopped. Nothing was written to the disk.": "Zatrzymano. Na dyskietce nic nie zapisano.",
+    "This is a {0} disk, and the map showed a different format. Nothing was written. The map is right now, "
+    "so select the sectors again.":
+        "To dyskietka {0}, a mapa pokazywała inny format. Nic nie zapisano. Mapa jest już poprawna, więc "
+        "zaznacz sektory jeszcze raz.",
+    "The disk in the drive is not the one that was scanned.\n\nRun force mode on the selected sectors "
+    "anyway? The program will first read their tracks and save a copy of them.":
+        "W stacji jest inna dyskietka niż ta ze skanu.\n\nMimo to uruchomić tryb siłowy na zaznaczonych "
+        "sektorach? Program najpierw odczyta ich ścieżki i zapisze kopię.",
+    "The image {0} holds only {1} sectors, because the rest of that disk was not scanned. Only they will be "
+    "written to the disk in drive {2}. Make sure that it is the same disk.":
+        "Obraz {0} zawiera tylko {1} sektorów, bo reszty tamtej dyskietki nie skanowano. Tylko one "
+        "zostaną zapisane na dyskietce w stacji {2}. Upewnij się, że to ta sama dyskietka.",
     "Selected bad sectors: {0}, tracks: {1}": "Zaznaczone złe sektory: {0}, ścieżki: {1}",
     "All bad sectors: {0}, tracks: {1}": "Wszystkie złe sektory: {0}, ścieżki: {1}",
     "Each of these tracks will be formatted and overwritten with different bit patterns, {0} "
@@ -452,6 +505,7 @@ POLISH = {
     "\n\nWork was stopped before the result was checked. Scan the disk again.":
         "\n\nPracę przerwano przed sprawdzeniem wyniku. Zeskanuj dyskietkę ponownie.",
     "Revived sectors: {0}": "Ożywione sektory: {0}",
+    "Good sectors written again: {0}": "Dobre sektory zapisane ponownie: {0}",
     "Still bad: {0}": "Nadal złe: {0}",
     "Working, but without their old contents: {0}": "Sprawne, ale bez dawnej treści: {0}",
     "Stopped before the end.": "Zatrzymano przed końcem.",

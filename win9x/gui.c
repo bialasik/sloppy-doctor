@@ -30,6 +30,7 @@ static HWND cmp_label[2], cmp_box[2], cmp_map[2], cmp_text, cmp_legend, change_l
 
 static struct {
     Scan *scan, *live, *shown[2];       /* the current scan, the one being filled in, the compared ones */
+    Scan empty;                         /* on the map when there is no scan; has no contents */
     Fat *vol, *shown_vol[2];
     BYTE state[MAX_SECTORS], change[MAX_SECTORS];
     SimDrive *demo;
@@ -46,7 +47,8 @@ static struct {
 static struct {
     void (*run)(void), (*done)(void);
     char letter;                        /* 0 = the simulated disk */
-    int forced, tries, passes, found, low, times, image_format, fs_failed, saved;
+    int forced, tries, passes, found, low, times, image_format, fs_failed, saved, picked, detect, renewed, part;
+    enum { DONE, STOPPED, OTHER_FORMAT } outcome;
     Geo geo;
     Scan *in, *base, *out;
     Options opt;
@@ -237,15 +239,32 @@ static int next_selected(HWND h, int from) { return SendMessageA(h, LVM_GETNEXTI
 
 /* ---- state of the buttons */
 
-/* Selected sectors that need repair; those marked as unusable only on request. */
-static int selected_problems(int retired, BYTE *out)
+/* What the map shows: the current scan or an empty disk. */
+static const Scan *mapped(void) { return G.scan ? G.scan : &G.empty; }
+
+/* Selected sectors that are bad, weak or not read yet: force mode does not need a scan. */
+static int selected_to_force(BYTE *out)
+{
+    const BYTE *mark = map_marks(map);
+    int i, n = 0;
+    if (out) memset(out, 0, MAX_SECTORS);
+    for (i = 0; i < TOTAL(mapped()->geo); i++) {
+        if (!mark[i] || mapped()->status[i] == OK) continue;
+        if (out) out[i] = 1;
+        n++;
+    }
+    return n;
+}
+
+/* Selected sectors that need repair, without those marked as unusable. */
+static int selected_problems(BYTE *out)
 {
     const BYTE *mark = map_marks(map);
     int i, n = 0;
     if (out) memset(out, 0, MAX_SECTORS);
     for (i = 0; G.scan && i < TOTAL(G.scan->geo); i++) {
         if (!mark[i] || (G.scan->status[i] != WEAK && G.scan->status[i] != BAD)) continue;
-        if (!retired && G.vol && fat_is_retired(G.vol, i)) continue;
+        if (G.vol && fat_is_retired(G.vol, i)) continue;
         if (out) out[i] = 1;
         n++;
     }
@@ -280,11 +299,11 @@ static void update_buttons(void)
 {
     int idle = !G.busy, ready = G.scan && idle, whole = ready && scan_complete(G.scan), i, n;
     int bad = G.scan ? scan_count(G.scan, BAD) : 0, damaged = whole && bad + scan_count(G.scan, WEAK) > 0;
-    int picked = whole ? selected_problems(0, NULL) : 0, forced = whole ? selected_problems(1, NULL) : 0;
+    int picked = whole ? selected_problems(NULL) : 0, forced = idle ? selected_to_force(NULL) : 0;
     int pool = whole ? flags(map_marks(map)) : 0;
     int on[BUTTONS];
     char text[100];
-    on[0] = idle; on[1] = ready && bad; on[2] = damaged; on[3] = picked > 0; on[4] = damaged; on[5] = idle; on[6] = G.busy;
+    on[0] = idle; on[1] = ready && bad; on[2] = damaged; on[3] = picked > 0; on[4] = damaged || forced; on[5] = idle; on[6] = G.busy;
     put(text, sizeof text, picked ? T("Repair selected ({0})...") : T("Repair selected..."), N(picked));
     set_text(buttons[3], text);
     put(text, sizeof text, forced ? T("Force mode ({0})...") : T("Force mode..."), N(forced));
@@ -300,7 +319,7 @@ static void update_buttons(void)
     enable_command(CMD_RESET, idle);
     enable_command(CMD_SAVE, ready);
     enable_command(CMD_EXTRACT, ready && G.vol);
-    for (n = CMD_GOOD; n <= CMD_NONE; n++) enable_command(n, ready);
+    for (n = CMD_GOOD; n <= CMD_NONE; n++) enable_command(n, idle);
     enable_command(CMD_ENGLISH, idle);
     enable_command(CMD_POLISH, idle);
     place_buttons();
@@ -316,6 +335,14 @@ static void name_tab(HWND h, int index, const char *text)
     item.pszText = (char *)text;
     if (index < SendMessageA(h, TCM_GETITEMCOUNT, 0, 0)) SendMessageA(h, TCM_SETITEMA, index, (LPARAM)&item);
     else SendMessageA(h, TCM_INSERTITEMA, index, (LPARAM)&item);
+}
+
+/* Without a scan the map shows an empty disk, so that sectors can be selected for force mode. */
+static void show_empty(Geo geo)
+{
+    map_show(map, NULL, NULL);
+    G.empty.geo = geo;
+    map_show(map, &G.empty, NULL);
 }
 
 /* Shows `scan` as the current one and takes it over. The same scan can be shown again. */
@@ -341,7 +368,9 @@ static void show_scan(Scan *scan)
             for (i = 0; i < G.vol->files; i++)
                 if (!G.vol->file[i].is_dir) G.file_index[G.files++] = (short)i;
     }
-    map_show(map, scan, G.vol);
+    i = SendMessageA(format_box, CB_GETCURSEL, 0, 0);
+    if (scan) map_show(map, scan, G.vol);
+    else show_empty(FORMATS[i > 0 ? i - 1 : 0]);
     legend_show(legend, scan ? G.state : NULL, scan ? TOTAL(scan->geo) : 0);
     rows(bad_list, 6, G.wrong);
     rows(file_list, 3, G.files);
@@ -398,10 +427,10 @@ static void pick(int command)
 {
     BYTE mark[MAX_SECTORS];
     const BYTE *old = map_marks(map);
-    int i, spt = G.scan->geo.spt;
+    int i, spt = mapped()->geo.spt;
     memset(mark, 0, sizeof mark);
-    for (i = 0; i < TOTAL(G.scan->geo); i++)
-        mark[i] = command == CMD_GOOD ? G.scan->status[i] == OK : command == CMD_ALL ? 1 :
+    for (i = 0; i < TOTAL(mapped()->geo); i++)
+        mark[i] = command == CMD_GOOD ? mapped()->status[i] == OK : command == CMD_ALL ? 1 :
                   command == CMD_SIDE0 ? i / spt % 2 == 0 : command == CMD_SIDE1 ? i / spt % 2 == 1 :
                   command == CMD_INVERT ? !old[i] : 0;
     map_mark(map, mark);
@@ -589,12 +618,39 @@ static void keep_copy(Scan *scan)
     fatal(E_DRIVE, text);
 }
 
+/* Replaces the scan that the job relies on with a copy of the disk that is up to date, and saves it to
+   a file. Returns 0 when stopped. */
+static int renew_copy(const Options *options)
+{
+    Scan *fresh = renew(W.in, options, W.tries);
+    if (fresh) {
+        W.renewed = scan_complete(W.in);
+        if (W.in != G.scan) scan_free(W.in);
+        W.in = fresh;
+    }
+    if (job.cancel) { W.outcome = STOPPED; return 0; }
+    keep_copy(W.in);
+    return 1;
+}
+
+/* After a job that wrote nothing or had to read parts of the disk again. Returns 1 when it was stopped. */
+static int stopped_early(void)
+{
+    if (W.renewed) log_line(T("The system has changed something on this disk since the scan, so the changed parts were read "
+                              "again."));
+    if (W.outcome != STOPPED) return 0;
+    show_scan(G.scan);
+    refresh_history();
+    say_status(T("Stopped. Nothing was written to the disk."));
+    return 1;
+}
+
 /* Shows a scan that has just been made and notes it in the log. */
 static void scanned(Scan *scan)
 {
     char text[1200], line[600], path[MAX_PATH + 170];
     show_scan(scan);
-    if (!scan_complete(scan)) { say_status(T("Scan stopped. Repairing needs a complete scan.")); return; }
+    if (!scan_complete(scan) && !scan->name[0]) { say_status(T("Scan stopped. Repairing needs a complete scan.")); return; }
     if (!scan->name[0]) {
         put(text, sizeof text, T("The scan could not be saved in {0}. Check the free space."), history);
         log_line(text);
@@ -634,9 +690,12 @@ static void scan_done(void)
     readable = scan_count(G.scan, OK) + scan_count(G.scan, WEAK) > 0;
     if (!scan_complete(G.scan)) return;
     if (path[0] && readable) save_image_to(path);
-    else if (!readable && message(T("The drive found no PC sectors on this disk. It is unformatted, demagnetized or "
-                                    "from another system (such as an Amiga, a C64 or an old Mac).\n\nFormat it from "
-                                    "scratch as FAT?"), MB_YESNO | MB_ICONQUESTION) == IDYES) start_format();
+    else if (!readable && message(T("Windows cannot read any sector of this disk.\n\nIt may be unformatted, demagnetized or "
+                                    "from another system (such as an Amiga, a C64 or an old Mac). But it may also be a "
+                                    "good disk with only the first sector damaged, because Windows 95, 98 and Me then "
+                                    "refuse to read the rest. If it may hold anything you need, try to scan it on a newer "
+                                    "Windows or on a Mac first.\n\nFormat it from scratch as FAT? Everything on it will "
+                                    "be lost."), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES) start_format();
 }
 
 static void start_scan(const char *target)
@@ -902,27 +961,55 @@ static void start_rescue(void)
 
 /* ---- repair */
 
+/* Whether everything that was read before the repair was also checked after it. */
+static int all_checked(void)
+{
+    int i;
+    for (i = 0; W.out && i < TOTAL(W.in->geo); i++)
+        if (W.out->status[i] == UNREAD && W.in->status[i] != UNREAD) return 0;
+    return W.out != NULL;
+}
+
 static void repair_job(void)
 {
-    keep_copy(W.in);
-    open_drive(1, &W.in->geo);
+    Geo geo = W.in->geo;
+    open_drive(1, W.detect ? NULL : &geo);
+    if (!W.in->source[0]) strncpy(W.in->source, job.drive->name, sizeof W.in->source - 1);
+    if (W.detect) {
+        if (detect_format(&geo) && !same_geo(geo, W.in->geo)) {
+            W.geo = geo;
+            W.outcome = OTHER_FORMAT;
+            return;
+        }
+        job.drive->set_geometry(job.drive, W.in->geo);
+    }
+    if (!renew_copy(&W.opt)) return;
     W.report = repair(W.in, &W.opt);
     if (W.report->cancelled && !W.opt.force) return;
     /* Force mode puts the contents back when stopped, so the result is worth showing. */
     job.cancel = 0;
     G.writing = 0;
     W.out = W.opt.only ? verify_sectors(W.in, W.report, W.only, W.tries) : verify(W.in, W.report, W.tries, W.passes);
-    if (scan_complete(W.out)) store_save(W.out);
+    if (all_checked()) store_save(W.out);
 }
 
 static void repair_done(void)
 {
     static char text[4000];
     char before[160];
+    if (stopped_early()) return;
+    if (W.outcome == OTHER_FORMAT) {            /* the sectors were selected on a map of other places */
+        show_scan(NULL);
+        show_empty(W.geo);
+        put(text, sizeof text, T("This is a {0} disk, and the map showed a different format. Nothing was written. The map is "
+                                 "right now, so select the sectors again."), format_name(W.geo));
+        message(text, MB_ICONINFORMATION);
+        return;
+    }
     describe_report(W.report, &W.opt, text, sizeof text - 300);
     log_line(text);
     strcpy(before, W.in->name);
-    if (!W.out || !scan_complete(W.out)) {
+    if (!all_checked()) {
         show_scan(NULL);
         scan_free(W.out);
         add(text, sizeof text, T("\n\nWork was stopped before the result was checked. Scan the disk again."));
@@ -989,7 +1076,7 @@ static void start_sector_repair(void)
 {
     BYTE picked[MAX_SECTORS];
     char what[MAX_PATH + 40], text[900];
-    int count = selected_problems(0, picked), i, shown = 0, lost = 0, blocked = 0;
+    int count = selected_problems(picked), i, shown = 0, lost = 0, blocked = 0;
     Geo g = G.scan->geo;
     if (!count || !plan_ready()) return;
     memset(&asked, 0, sizeof asked);
@@ -1045,28 +1132,52 @@ static void force_refresh(void)
     change_item(estimate_item, text);
 }
 
+/* `scan` is NULL for the current one. An empty one will be filled in with the tracks that are needed. */
+static void run_force(Scan *scan, const Options *options, const BYTE *only, int picked)
+{
+    prepare();
+    if (scan) W.in = scan;
+    W.opt = *options;
+    memcpy(W.only, only, sizeof W.only);
+    W.opt.only = W.only;
+    W.picked = picked;
+    W.detect = scan_count(W.in, UNREAD) == TOTAL(W.in->geo) && !(W.forced && same_geo(W.geo, W.in->geo));
+    start_job(repair_job, repair_done, 1);
+}
+
 static void start_force(void)
 {
     BYTE chosen[MAX_SECTORS], losing[MAX_SECTORS], track[MAX_TRACKS];
     char names[500], text[1000];
-    int count = selected_problems(1, chosen), picked = count > 0, i, spt = G.scan->geo.spt, total = TOTAL(G.scan->geo);
+    const Scan *s = mapped();
+    int count = selected_to_force(chosen), picked = count > 0, i, spt = s->geo.spt, total = TOTAL(s->geo);
+    int whole = scan_complete(s);
+    Options options;
     Item *item;
-    if (!plan_ready()) return;
+    plan_free(&the_plan);
+    if (G.scan && !plan_ready()) return;
     memset(track, 0, sizeof track);
     if (!picked)
-        for (i = 0; i < total; i++) count += chosen[i] = G.scan->status[i] == BAD || G.scan->status[i] == WEAK;
+        for (i = 0; i < total; i++) count += chosen[i] = s->status[i] == BAD || s->status[i] == WEAK;
     for (i = 0; i < total; i++) if (chosen[i]) track[i / spt] = 1;
     for (force_tracks = 0, i = 0; i < MAX_TRACKS; i++) force_tracks += track[i];
     memset(losing, 0, sizeof losing);
-    for (i = 0; i < total; i++) losing[i] = track[i / spt] && (the_plan.kind[i] == P_LOST || the_plan.kind[i] == P_FAT_LOST);
+    for (i = 0; i < total; i++)
+        losing[i] = track[i / spt] && s->status[i] == BAD && (the_plan.kind[i] == P_LOST || the_plan.kind[i] == P_FAT_LOST);
     memset(&asked, 0, sizeof asked);
-    asked.fix_weak = asked.allow_format = 1;
+    asked.fix_weak = 1;
+    asked.allow_format = whole;         /* without a full copy nothing could be restored if more were erased */
     asked.force = 30;
-    put(text, sizeof text, picked ? T("Selected bad sectors: {0}, tracks: {1}") : T("All bad sectors: {0}, tracks: {1}"), N(count), N(force_tracks));
+    put(text, sizeof text, !whole ? T("Selected sectors: {0}, tracks: {1}") : picked ? T("Selected bad sectors: {0}, tracks: {1}") :
+        T("All bad sectors: {0}, tracks: {1}"), N(count), N(force_tracks));
     put_item(D_BOLD, text);
-    put(text, sizeof text, T("Each of these tracks will be formatted and overwritten with different bit patterns, {0} writes "
-                             "per round, until all its sectors hold data or the rounds run out. No sector will be marked as "
-                             "unusable."), "24");
+    if (!whole) put_item(D_TEXT, T("The disk was not scanned. The program will first read these tracks and save a copy of them, so "
+                                   "only the sectors that cannot be read will lose their contents."));
+    put(text, sizeof text, whole ? T("Each of these tracks will be formatted and overwritten with different bit patterns, {0} writes "
+                                     "per round, until all its sectors hold data or the rounds run out. No sector will be marked as "
+                                     "unusable.") :
+        T("Each of these tracks will be overwritten with different bit patterns, {0} writes per round, until all its sectors hold "
+          "data or the rounds run out. No sector will be marked as unusable."), "24");
     put_item(D_TEXT, text);
     put_item(D_TEXT, T("The other sectors of these tracks are restored from the saved copy at the end, even if you press "
                        "\"Stop\"."));
@@ -1084,12 +1195,23 @@ static void start_force(void)
     estimate_item->lines = 1;
     option(D_RADIO, T("All patterns (8)"), &asked.contrast);
     option(D_RADIO, T("Strong contrast only: AA / 00 / 55 / FF"), &asked.contrast)->low = 1;
+    if (!whole) {
+        option(D_CHECK, T("Also format these tracks (helps when the drive cannot find a sector)"), &asked.allow_format);
+        put_item(D_GRAY, T("Some drives may erase other tracks while formatting, and without a scan there is no copy of them."));
+    }
     if (!run_dialog(T("Force mode"), T("Bombard"), force_refresh)) return;
-    prepare();
-    W.opt = asked;
-    memcpy(W.only, chosen, sizeof W.only);
-    W.opt.only = W.only;
-    start_job(repair_job, repair_done, 1);
+    options = asked;
+    run_force(G.scan ? NULL : scan_new(s->geo, "Scan", ""), &options, chosen, picked);
+}
+
+/* The scan did not match the disk in the drive: offer to work on the selected sectors without it. */
+static void force_other_disk(Geo geo, Options options, const BYTE *only)
+{
+    if (message(T("The disk in the drive is not the one that was scanned.\n\nRun force mode on the selected sectors anyway? The "
+                  "program will first read their tracks and save a copy of them."),
+                MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return;
+    options.allow_format = 0;
+    run_force(scan_new(geo, "Scan", ""), &options, only, 1);
 }
 
 /* ---- formatting */
@@ -1101,10 +1223,15 @@ static void pool_step(void *unused)
 
 static void format_job(void)
 {
+    static const BYTE NONE[MAX_SECTORS];
     int i;
-    Scan *base = W.in;
-    if (scan_complete(W.in)) keep_copy(W.in);
+    Scan *base;
+    Options options;
+    memset(&options, 0, sizeof options);
+    options.only = NONE;
     open_drive(1, &W.in->geo);
+    if (scan_complete(W.in) && !renew_copy(&options)) return;
+    base = W.in;
     if (W.low) {
         base = W.base = low_format(W.in, W.tries, W.times);
         for (i = 0; i < MAX_SECTORS; i++) W.pool[i] = W.pool[i] && base->status[i] == OK;
@@ -1124,6 +1251,7 @@ static void format_done(void)
 {
     char text[2000], list[400];
     int i, wrong = 0, retired = 0, times = W.times;
+    if (stopped_early()) return;
     if (W.fs_failed) {
         put(text, sizeof text, T("The disk is physically formatted, but a file system could not be created on it.\n\n{0}"), W.problem);
         W.out = W.base;
@@ -1384,7 +1512,7 @@ static void show_image(const char *path)
 static void write_job(void)
 {
     open_drive(1, NULL);
-    write_image(W.image, W.geo, W.image_format);
+    write_image(W.image, W.geo, W.image_format, W.part ? W.pool : NULL);
     G.writing = 0;
     W.out = scan_disk(W.geo, W.tries, "After writing", 1, NULL, NULL);
     if (scan_complete(W.out)) store_save(W.out);
@@ -1396,7 +1524,7 @@ static void write_done(void)
     int i, wrong = 0;
     scanned(W.out);
     if (!scan_complete(G.scan)) return;
-    for (i = 0; i < TOTAL(G.scan->geo); i++) wrong += memcmp(G.scan->data + i * SECTOR, W.image + i * SECTOR, SECTOR) != 0;
+    for (i = 0; i < TOTAL(G.scan->geo); i++) wrong += (!W.part || W.pool[i]) && memcmp(G.scan->data + i * SECTOR, W.image + i * SECTOR, SECTOR) != 0;
     if (wrong) {
         put(text, sizeof text, T("Sectors that do not match the image: {0}. Use another disk."), N(wrong));
         message(text, MB_ICONWARNING);
@@ -1408,20 +1536,35 @@ static void start_write(void)
     char path[MAX_PATH], drive[60], text[1200];
     const char *name;
     Geo geo;
-    BYTE *image;
-    int answer;
+    BYTE *image, part[MAX_SECTORS];
+    Scan *saved;
+    int answer, i;
     if (!ask_path(0, T("Choose an image to write"), history, path) || !(image = load_image(path, &geo))) return;
     name = strrchr(path, '\\');
     GetWindowTextA(drive_box, drive, sizeof drive);
-    put(text, sizeof text, T("Everything on the disk in drive {0} will be replaced with the image {1} ({2}).\n\nFormat the disk "
-                             "first?\n\nYes: format and write (new or damaged disk)\nNo: write only\nCancel: do nothing"),
-        drive, name ? name + 1 : path, format_name(geo));
-    answer = message(text, MB_YESNOCANCEL | MB_ICONWARNING | MB_DEFBUTTON3);
+    memset(part, 0, sizeof part);
+    saved = store_beside(path);
+    if (saved && !scan_complete(saved))         /* from force mode without a scan: most of it is missing */
+        for (i = 0; i < TOTAL(geo); i++) part[i] = saved->status[i] != UNREAD;
+    scan_free(saved);
+    if (flags(part)) {
+        put(text, sizeof text, T("The image {0} holds only {1} sectors, because the rest of that disk was not scanned. Only they "
+                                 "will be written to the disk in drive {2}. Make sure that it is the same disk."),
+            name ? name + 1 : path, N(flags(part)), drive);
+        answer = message(text, MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) == IDOK ? IDNO : IDCANCEL;
+    } else {
+        put(text, sizeof text, T("Everything on the disk in drive {0} will be replaced with the image {1} ({2}).\n\nFormat the disk "
+                                 "first?\n\nYes: format and write (new or damaged disk)\nNo: write only\nCancel: do nothing"),
+            drive, name ? name + 1 : path, format_name(geo));
+        answer = message(text, MB_YESNOCANCEL | MB_ICONWARNING | MB_DEFBUTTON3);
+    }
     if (answer != IDYES && answer != IDNO) { free(image); return; }
     prepare();
     W.image = image;
     W.geo = geo;
     W.image_format = answer == IDYES;
+    W.part = flags(part) > 0;
+    memcpy(W.pool, part, sizeof W.pool);
     start_job(write_job, write_done, 1);
 }
 
@@ -1798,7 +1941,7 @@ static void create(void)
 
 static void finish_job(int failed)
 {
-    int kind = job.kind, low = W.low, times = W.times;
+    int kind = job.kind, low = W.low, times = W.times, picked = W.picked;
     Geo geo = W.in ? W.in->geo : W.geo;
     SendMessageA(meter, PBM_SETPOS, 0, 0);
     say_status(failed ? T("Stopped because of an error.") : T("Done."));
@@ -1806,7 +1949,7 @@ static void finish_job(int failed)
         Scan *live = G.live;
         G.live = NULL;
         show_scan(G.scan);                      /* lets go of the unfinished scan */
-        if (live && live != W.out && live != W.base) scan_free(live);
+        if (live && live != W.out && live != W.base && live != W.in) scan_free(live);
         if (W.out) { scan_free(W.out); W.out = NULL; }
         if (W.in && W.in != G.scan) { scan_free(W.in); W.in = NULL; }
     }
@@ -1818,13 +1961,17 @@ static void finish_job(int failed)
         put(text, sizeof text, T("ERROR: {0}"), job.error);
         log_line(text);
         if (kind == E_CHANGED && low) format_other_disk(geo, times);
+        else if (kind == E_CHANGED && picked) {
+            BYTE only[MAX_SECTORS];
+            memcpy(only, W.only, sizeof only);
+            force_other_disk(geo, W.opt, only);
+        }
         else message(job.error, MB_ICONERROR);
     } else {
-        Scan *in = W.in;
-        void (*done)(void) = W.done;
+        Scan *own = W.in != G.scan ? W.in : NULL;       /* asked now, because done() replaces the current scan */
         G.live = NULL;
-        done();
-        if (in && in != G.scan && !G.busy && in == W.in && done == format_done) { scan_free(in); W.in = NULL; }
+        W.done();
+        if (own && (!G.busy || own != W.in)) { if (own == W.in) W.in = NULL; scan_free(own); }
     }
     if (G.self_test[0]) PostMessageA(window, WM_CLOSE, 0, 0);
 }
@@ -1850,7 +1997,7 @@ static void show_progress(void)
 static void hover_text(HWND from)
 {
     int lba = map_hover(from), which = from == cmp_map[1];
-    const Scan *s = from == map ? G.scan : G.shown[which];
+    const Scan *s = from == map ? mapped() : G.shown[which];
     const Fat *vol = from == map ? G.vol : G.shown_vol[which];
     char text[700], part[MAX_PATH + 40];
     if (G.busy) return;
@@ -1881,6 +2028,7 @@ static void command(int id, int code, HWND from)
         if (code == MAP_HOVER) hover_text(from);
         return;
     case ID_DRIVE: if (code == CBN_DROPDOWN && !G.busy) refresh_drives(); return;
+    case ID_FORMAT: if (code == CBN_SELCHANGE && !G.busy && !G.scan) show_scan(NULL); return;
     case ID_BEFORE: case ID_AFTER: if (code == CBN_SELCHANGE) show_comparison(); return;
     case CMD_STOP:
         if (!G.busy) return;
@@ -1912,7 +2060,7 @@ static void command(int id, int code, HWND from)
     case CMD_SAVE: if (G.scan && ask_path(1, T("Where should the image be saved?"), NULL, path)) save_image_to(path); break;
     case CMD_EXTRACT: if (G.scan && G.vol) extract_files(); break;
     case CMD_ENGLISH: case CMD_POLISH: change_language(id == CMD_POLISH); break;
-    default: if (id >= CMD_GOOD && id <= CMD_NONE && G.scan) pick(id);
+    default: if (id >= CMD_GOOD && id <= CMD_NONE) pick(id);
     }
 }
 

@@ -17,7 +17,7 @@ from tests.disks import SimDrive, make_fat12  # noqa: E402
 
 EXE = HERE.parent / "build" / "win9x" / "sdtest.exe"
 LETTER = {"data": "d", "weak": "w", "header": "h", "soft": "s", "dead": "x"}
-BIOS = ["bios", "usb", "ext", "silent42", "no42", "limit8", "limit1"]
+BIOS = ["bios", "win98", "usb", "ext", "silent42", "no42", "limit8", "limit1"]
 
 
 def make_disk(geo, fill: float = 0.6, seed: int = 1) -> bytes:
@@ -86,14 +86,39 @@ class Check(unittest.TestCase):
                   big[300]: ("header", 0.0), big[301]: ("data", 0.0), big[900]: ("data", 0.0)}
         for flags in ((1, 1, 0, 0), (1, 1, 1, 1), (1, 0, 1, 0), (1, 0, 0, 1)):
             for only in ((), (2500, 2600, 2700, big[40], big[900])):
-                result = self.compare(image, HD144, faults, "repair", *flags, 0, 0, *only)
-                self.assertEqual(result["after.status"][2500], "1")
+                for modes, damage in (([m for m in BIOS if m != "win98"], faults),
+                                      (["win98"], {i: f for i, f in faults.items() if i})):
+                    result = self.compare(image, HD144, damage, "repair", *flags, 0, 0, *only, modes=modes)
+                    self.assertEqual(result["after.status"][2500], "1")
+
+    def test_damaged_first_sector(self):
+        """Windows 98 then refuses the whole disk. It must not pass for a blank one and lose its tracks."""
+        image, faults = make_disk(HD144), {0: ("data", 0.0), 2600: ("data", 0.0)}
+        for operation in (("repair", 1, 1, 1, 1, 0, 0), ("repair", 1, 1, 0, 0, 6, 0, 0), ("force", 1, 0),
+                          ("force", 1, 2600)):
+            result = run_c(self.folder, "win98", image, HD144, faults, *operation)
+            self.assertIn("nothing", result)
+            self.assertIn("refuse to read the rest", result["fatal"])
+            self.assertEqual((result["state"], result["disk.data"]), ("0 0 0", image))
+        result = run_c(self.folder, "win98", image, HD144, faults, "low", 0)        # formatting brings it back
+        self.assertEqual((result["state"], result["after.status"]), ("0 0 0", "1" * HD144.total))
 
     def test_force(self):
         faults = {2600: ("soft", 0.0), 2700: ("dead", 0.0), 1000: ("soft", 0.0), 1001: ("header", 0.0)}
         for contrast in (0, 1):
             result = self.compare(make_disk(HD144), HD144, faults, "repair", 1, 1, 0, 0, 6, contrast)
             self.assertEqual((result["revived"], result["defects"]), ("1000 1001 2600", "2700"))
+
+    def test_force_without_a_scan(self):
+        faults = {2600: ("soft", 0.0), 2700: ("dead", 0.0), 2601: ("header", 0.0), 1000: ("soft", 0.0)}
+        for allow_format, defects in ((1, "2700"), (0, "2601 2700")):
+            result = self.compare(make_disk(HD144), HD144, faults, "force", allow_format, 2600, 2700)
+            self.assertEqual(result["defects"], defects)
+            self.assertEqual({i // 18 for i, s in enumerate(result["after.status"]) if s != "0"} - {0, 1},
+                             {2600 // 18, 2700 // 18} | {i // 18 for i in self.folders(HD144)})
+
+    def folders(self, geo) -> list[int]:
+        return [i for f in engine.Fat12(make_disk(geo), geo).files if f.is_dir for i in f.lbas]
 
     def test_format_within_a_selection(self):
         for geo in (HD144, DD720, HD120):
@@ -109,6 +134,14 @@ class Check(unittest.TestCase):
                 result = self.compare(image, geo, faults, "low", refresh)
                 self.assertEqual(result["after.status"], "1" * 900 + "3" + "1" * (geo.total - 901))
                 self.assertEqual(result["disk.data"][:900 * SECTOR], (b"\0" if refresh else b"\xF6") * (900 * SECTOR))
+
+    def test_format_an_empty_track(self):
+        """Free space on a disk formatted by MS-DOS is full of F6, the same as a track after formatting."""
+        image = bytearray(make_disk(HD144, 0.1))
+        image[2000 * SECTOR:] = b"\xF6" * (880 * SECTOR)
+        faults = {2601: ("header", 0.0), 2710: ("header", 0.0), 2711: ("dead", 0.0)}
+        result = self.compare(bytes(image), HD144, faults, "repair", 1, 1, 0, 0, 0, 0)
+        self.assertEqual([i for i, s in enumerate(result["after.status"]) if s != "1"], [2711])
 
     def test_image(self):
         other = make_disk(HD144, 0.3, 9)

@@ -120,6 +120,22 @@ Scan *store_load(const char *name)
     return s;
 }
 
+Scan *store_beside(const char *image)
+{
+    char path[MAX_PATH + 8], *dot, *json, *data;
+    DWORD size;
+    Scan *s = NULL;
+    lstrcpynA(path, image, MAX_PATH);
+    dot = strrchr(path, '.');
+    strcpy(dot && dot > strrchr(path, '\\') ? dot : path + strlen(path), ".json");
+    json = read_text(path, &size);
+    data = json ? read_text(image, &size) : NULL;
+    if (data) s = scan_parse(json, (BYTE *)data, size, "");
+    free(json);
+    free(data);
+    return s;
+}
+
 static int newest_first(const void *a, const void *b) { return strcmp((const char *)b, (const char *)a); }
 
 /* Names of the history entries, newest first. */

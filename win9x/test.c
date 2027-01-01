@@ -11,14 +11,31 @@ static SimDrive *disk;
 static const char *mode;
 static int locks, format_locks, changed = 1, needs_reset, params_set, refused, max_count = 99;
 static DevParams params;
+/* Like Windows 98, which answers from memory when it can: INT 13h from the last cylinder, MS-DOS calls
+   from everything since the disk was locked for formatting. Checks need the disk itself, so reading a
+   sector again while it is in memory counts as a mistake. */
+static int kept_cyl = -1;
+static BYTE kept[MAX_SECTORS];
 
 static int is(const char *name) { return !strcmp(mode, name); }
+
+/* Windows 98 has to recognize a disk first, and without the first sector it refuses all the others. */
+static int hidden(void) { return is("win98") && disk->fault[0] && disk->fault[0] != 'w'; }
+
+static void remember(int lba, int count, int write, int failed)
+{
+    if (!write && memchr(kept + lba, 1, count)) refused++;
+    if (!failed || write) memset(kept + lba, 1, count);
+}
 
 static int status_of(int e)
 {
     switch (e) {
     case 0: return 0;
     case 19: return 0x03;
+    }
+    if (is("win98")) return 0x0A;           /* the same for every kind of damage */
+    switch (e) {
     case 23: return 0x10;
     case 27: return 0x04;
     case 1785: return 0x02;
@@ -48,14 +65,19 @@ static BOOL bios(Regs *r)
         if (al > max_count) { needs_reset = 1; return answer(r, 0x09, 1); }
         if (!al || !sector || cyl > 79 || head > 1) { refused++; return answer(r, 0x01, 1); }
         if (sector + al - 1 > spt) { needs_reset = 1; return answer(r, 0x04, 1); }
+        if (hidden()) { needs_reset = 1; params_set = 0; return answer(r, 0x0A, 1); }
         e = ah == 2 ? disk->base.read(&disk->base, lba, al, (BYTE *)r->ebx) :
                       disk->base.write(&disk->base, lba, al, (const BYTE *)r->ebx);
         needs_reset = e != 0;
+        if (cyl != kept_cyl) memset(kept, 0, sizeof kept);
+        kept_cyl = cyl;
+        remember(lba, al, ah == 3, e);
         return answer(r, status_of(e), 1);
     }
     if (ah == 0x18) return answer(r, sector == spt && cyl == 79 ? 0 : 0x0C, 1);
     if (ah == 5) {
         const BYTE *f = (const BYTE *)r->ebx;
+        if (is("win98")) { needs_reset = 1; return answer(r, 0x0A, 1); }
         for (i = 0; i < al; i++)
             if (f[i * 4] != cyl || f[i * 4 + 1] != head || f[i * 4 + 2] != i + 1 || f[i * 4 + 3] != 2) refused++;
         if (al != spt) refused++;
@@ -73,6 +95,7 @@ static BOOL ioctl(Regs *r)
     case 0x60: {
         BYTE boot[SECTOR];
         DevParams *p = (DevParams *)r->edx;
+        if (p->special & 1 && hidden()) return answer(r, 5, 0);
         standard_boot(p->special & 1 ? disk->geo : FORMATS[0], boot);
         memset(p, 0, 7 + 31);
         p->type = 7; p->cylinders = 80;
@@ -81,7 +104,7 @@ static BOOL ioctl(Regs *r)
     }
     case 0x40:
         params = *(DevParams *)r->edx;
-        params_set += params.special == 5 ? 1 : -1;
+        params_set = params.special == 5;
         if (params.special == 5 && (params.track_sectors != disk->geo.spt || params.sector[0].number != 1 ||
             params.sector[params.track_sectors - 1].size != SECTOR || (params.bpb[13] | params.bpb[14] << 8) != disk->geo.spt)) refused++;
         return answer(r, 0, 0);
@@ -97,6 +120,10 @@ static BOOL ioctl(Regs *r)
     case 0x6A:
         if (!locks) { refused++; return answer(r, 5, 0); }
         locks--;
+        if (format_locks && !locks) {           /* the disk is recognized anew */
+            format_locks = params_set = 0;
+            memset(kept, 0, sizeof kept);
+        }
         return answer(r, 0, 0);
     case 0x42: {
         const FormatBlock *b = (const FormatBlock *)r->edx;
@@ -131,6 +158,7 @@ static BOOL pretend(int service, Regs *r)
     if (write && !locks) refused++;
     e = write ? disk->base.write(&disk->base, io->start, io->count, (const BYTE *)io->data) :
                 disk->base.read(&disk->base, io->start, io->count, (BYTE *)io->data);
+    remember(io->start, io->count, write, e);
     if (service == VWIN32_DRIVEINFO) return answer(r, e == 1785 ? 26 : e, 0);
     return answer(r, e == 19 ? 0x0300 : e == 23 ? 0x1004 : e == 27 ? 0x0408 : e ? 0x0207 : 0, 0);
 }
@@ -248,6 +276,7 @@ int main(int argc, char **argv)
     }
     if (setjmp(job.escape)) {
         fprintf(out, "fatal %d %s\n", job.kind, job.error);
+        dump_data(path, "disk", disk->image, total * SECTOR);
         if (job.drive) job.drive->close(job.drive);
         fprintf(out, "state %d %d %d\n", locks, params_set, refused);
         fclose(out);
@@ -257,6 +286,7 @@ int main(int argc, char **argv)
     if (!detect_format(&found)) fprintf(out, "nothing readable\n");
     fprintf(out, "found %d\n", found.spt);
     if (!strcmp(op, "low")) scan = blank_scan(geo, "x");
+    else if (!strcmp(op, "force")) scan = scan_new(geo, "Scan", "");
     else scan = scan_disk(geo, 3, "Scan", argc > 7 && !strcmp(op, "scan") ? atoi(argv[7]) : 1, NULL, NULL);
     dump_scan("scan", scan);
     dump_data(path, "scan", scan->data, total * SECTOR);
@@ -276,6 +306,23 @@ int main(int argc, char **argv)
         r = repair(scan, &o);
         dump_report(r);
         after = argc > 13 ? verify_sectors(scan, r, only, 3) : verify(scan, r, 3, 1);
+        dump_scan("after", after);
+        dump_compare(scan, after);
+    } else if (!strcmp(op, "force")) {          /* without a scan: allow_format sectors */
+        Options o;
+        BYTE only[MAX_SECTORS];
+        Report *r;
+        memset(&o, 0, sizeof o);
+        memset(only, 0, sizeof only);
+        o.allow_format = atoi(argv[7]);
+        o.force = 6;
+        for (i = 8; i < argc; i++) only[atoi(argv[i])] = 1;
+        o.only = only;
+        scan = renew(scan, &o, 3);
+        dump_scan("copy", scan);
+        r = repair(scan, &o);
+        dump_report(r);
+        after = verify_sectors(scan, r, only, 3);
         dump_scan("after", after);
         dump_compare(scan, after);
     } else if (!strcmp(op, "low")) {
@@ -298,7 +345,7 @@ int main(int argc, char **argv)
         dump_compare(scan, after);
     } else if (!strcmp(op, "image")) {
         BYTE *image = load(argv[7], total * SECTOR);
-        all = write_image(image, geo, atoi(argv[8]));
+        all = write_image(image, geo, atoi(argv[8]), NULL);
         fprintf(out, "failed %d\n", all);
         after = scan_disk(geo, 3, "After writing", 1, NULL, NULL);
         dump_scan("after", after);

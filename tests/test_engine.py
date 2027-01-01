@@ -6,9 +6,9 @@ from pathlib import Path
 from sloppydoctor import store
 from sloppydoctor.drive import DD720, HD120, HD144, SECTOR, DriveError, SectorError, WriteProtected
 from sloppydoctor.engine import (BAD, OK, UNREAD, WEAK, DiskChanged, Fat12, Options, Scan, blank_scan, check_same_disk,
-                                 compare, detect_format, format_pool, low_format, make_plan, repair, rescue,
+                                 compare, detect_format, format_pool, low_format, make_plan, renew, repair, rescue,
                                  scan_disk, verify, verify_format, verify_sectors, write_image)
-from tests.disks import SimDrive, make_fat12
+from tests.disks import SimDrive, make_fat12, mount_on_mac
 
 RNG = random.Random(7)
 FILES = {f"FILE{i}.DAT": RNG.randbytes(9000 + 700 * i) for i in range(6)}
@@ -145,6 +145,20 @@ class RepairTest(unittest.TestCase):
         expected = bytearray(IMAGE)
         expected[lba * SECTOR:(lba + 1) * SECTOR] = bytes(SECTOR)
         self.assertEqual(bytes(after.data), bytes(expected))
+
+    def test_zeros_on_a_worn_sector_never_pass_for_contents(self):
+        """The sector fails the check after the repair, but the final scan may manage to read it."""
+        lba, read = BY_NAME["FILE3.DAT"].lbas[4], 0
+        for seed in range(20):
+            for options in (Options(overwrite_lost=True), Options(force=1)):
+                drive = sim({lba: ("dead", 0.5)}, seed=seed)
+                before = scan_disk(drive, HD144)
+                before.status[lba] = BAD
+                report = repair(drive, before, options)
+                after = verify(drive, before, report)
+                read += after.status[lba] != BAD
+                self.assertEqual(lba in after.lost, after.status[lba] != BAD)
+        self.assertGreater(read, 10)
 
     def test_lost_directory_sector_does_not_hide_other_files(self):
         many = {f"F{i:02}.TXT": b"%d" % i for i in range(40)}
@@ -375,6 +389,217 @@ class RepairTest(unittest.TestCase):
                     after.status[i] == BAD or i in after.lost for i in info.lbas)
                 if not damaged:
                     self.assertEqual(vol.read_file(info), FILES[info.path], (seed, info.path))
+
+
+class RenewTest(unittest.TestCase):
+    """The system changes a disk between the scan and the repair, or there was no scan at all."""
+
+    def test_mounting_does_not_make_it_another_disk(self):
+        for geo in (HD144, DD720):
+            image = make_fat12(geo, FILES)
+            drive = sim({3: ("header", 0), geo.total - 9: ("data", 0)}, image, geo)
+            scan = scan_disk(drive, geo)
+            self.assertFalse(check_same_disk(drive, scan))
+            self.assertIsNone(renew(drive, scan, Options()))
+            for number in range(1, 5):
+                mount_on_mac(drive.image, geo, number)
+                truth = bytes(drive.image)
+                self.assertTrue(check_same_disk(drive, scan))
+                with self.assertRaises(DiskChanged):        # an old copy would undo the changes
+                    repair(drive, scan, Options())
+                self.assertEqual(drive.writes, [])
+                copy = renew(drive, scan, Options())
+                self.assertEqual((copy.label, copy.having(BAD)), ("Updated scan", scan.having(BAD)))
+                self.assertEqual(copy.volume().files[-1].path, f".fseventsd\\{number:08}")
+                if number % 2:
+                    scan = copy                             # both after one mount and after two
+            report = repair(drive, copy, Options())
+            self.assertEqual((report.formatted, bytes(drive.image)), ([3], truth))
+            self.assertEqual(contents(verify(drive, copy, report)) | FILES, contents(copy))
+
+    def test_unreadable_folder_does_not_hide_another_disk(self):
+        """Without the folder nobody knows whose the contents are, and the boot sectors are the same."""
+        files = {f"DIR\\F{n}.BIN": random.Random(n).randbytes(9000) for n in range(4)}
+        for geo in (HD144, DD720):
+            image = make_fat12(geo, files)
+            folder = next(f for f in Fat12(image, geo).files if f.is_dir).lbas[0]
+            drive = sim({folder: ("data", 0)}, image, geo)
+            scan = scan_disk(drive, geo)
+            self.assertEqual([f.path for f in scan.volume().files], ["DIR"])
+            for other in ({"X.BIN": bytes(range(256)) * 99}, {"DIR\\Y.BIN": random.Random(9).randbytes(200000)}):
+                with self.assertRaises(DiskChanged):
+                    check_same_disk(sim(image=make_fat12(geo, other), geo=geo), scan)
+            for number in range(1, 5):                      # but the same disk is still the same
+                mount_on_mac(drive.image, geo, number)
+                self.assertTrue(check_same_disk(drive, scan))
+
+    def test_rescue_and_formatting_after_mounting(self):
+        lba = BY_NAME["FILE2.DAT"].lbas[3]
+        drive = sim({lba: ("data", 0.3)}, seed=5)
+        scan = scan_disk(drive, HD144, retries=1)
+        scan.status[lba] = BAD
+        mount_on_mac(drive.image, HD144, 1)
+        self.assertEqual(rescue(drive, scan, passes=60), 1)
+        copy = renew(drive, scan, Options(only=frozenset()))
+        layout, _ = format_pool(drive, copy, range(HD144.total))
+        self.assertEqual(verify_format(drive, copy, layout).volume().files, [])
+
+    def test_known_contents_survive_the_update(self):
+        """Sectors that were read before and are unreadable now."""
+        mine, freed = BY_NAME["FILE2.DAT"].lbas[3], BY_NAME["FILE5.DAT"].lbas[-1] + 30
+        drive = sim()
+        mount_on_mac(drive.image, HD144, 1)
+        scan = scan_disk(drive, HD144)
+        log = scan.volume().files[-1].lbas[0]
+        mount_on_mac(drive.image, HD144, 2)
+        truth = bytes(drive.image)
+        for both in (False, True):                          # both copies of the FAT, or just one
+            drive = sim({i: ("data", 0) for i in (mine, freed, log, 19, 1, *([10] if both else []))}, truth)
+            copy = renew(drive, scan, Options(only=frozenset([mine, freed, log])))
+            self.assertEqual(copy.status[mine], WEAK)
+            self.assertEqual(copy.sector(mine), IMAGE[mine * SECTOR:(mine + 1) * SECTOR])
+            self.assertEqual((copy.status[freed], copy.status[log]), (BAD, BAD))    # may hold something new
+            self.assertEqual(copy.status[1], WEAK if both else BAD)
+            repair(drive, copy, Options())
+            after = scan_disk(drive, HD144)
+            self.assertEqual(after.having(BAD), [log] if both else [])      # by the old FAT it is in use
+            self.assertEqual(contents(after) | FILES, contents(after))
+
+    def test_changes_made_by_the_user_need_a_new_scan(self):
+        info = BY_NAME["FILE4.DAT"]
+        for lbas in ([i for f in VOL.files for i in f.lbas], [info.lbas[5]]):
+            drive = sim({info.lbas[4]: ("weak", 0.5)})
+            scan = scan_disk(drive, HD144, retries=9)
+            mount_on_mac(drive.image, HD144, 1)
+            for i in lbas:
+                drive.image[i * SECTOR:(i + 1) * SECTOR] = bytes(SECTOR)
+            with self.assertRaises(DiskChanged):
+                renew(drive, scan, Options(only=frozenset([info.lbas[4]])))
+            self.assertEqual(drive.writes, [])
+
+    def test_new_file_gets_into_the_copy(self):
+        more = make_fat12(HD144, FILES | {"NEW.DAT": RNG.randbytes(20_000)})
+        drive = sim({FREE: ("data", 0)})
+        scan = scan_disk(drive, HD144)
+        drive.image[:] = more
+        copy = renew(drive, scan, Options(only=frozenset()))
+        self.assertEqual(bytes(copy.data), more)
+
+    def test_empty_disks_look_alike_but_no_data_is_lost(self):
+        blank = scan_disk(sim({FREE: ("header", 0), 2: ("header", 0)}, make_fat12(HD144, {})), HD144)
+        drive = sim({FREE: ("header", 0), 2: ("header", 0)})        # the same boot sector, but with files
+        repair(drive, renew(drive, blank, Options()), Options())
+        self.assertEqual(bytes(drive.image), IMAGE)
+
+    def test_changes_during_random_damage(self):
+        for seed in range(25):
+            rng = random.Random(seed)
+            drive = sim({rng.randrange(HD144.total): (rng.choice(["data", "weak", "header", "dead"]),
+                                                      rng.choice([0, 0.5])) for _ in range(30)}, seed=seed)
+            scan = scan_disk(drive, HD144)
+            for number in range(rng.randrange(1, 4)):
+                mount_on_mac(drive.image, HD144, number)
+            options = Options(mark_bad=bool(seed % 3), overwrite_lost=bool(seed % 2))
+            try:
+                copy = renew(drive, scan, options)
+                report = repair(drive, copy or scan, options)
+            except DiskChanged as e:
+                self.fail(f"{seed}: {e}")
+            after = verify(drive, copy or scan, report)
+            vol = after.volume()
+            for info in vol.files if vol else ():
+                if info.path in FILES and not info.broken_chain and not any(
+                        after.status[i] == BAD or i in after.lost for i in info.lbas):
+                    self.assertEqual(vol.read_file(info), FILES[info.path], (seed, info.path))
+
+    # ---- force mode without a scan
+
+    def force(self, drive, *lbas, scan=None, **options):
+        options = Options(force=8, only=frozenset(lbas), **options)
+        copy = renew(drive, scan or Scan(drive.geo), options)
+        report = repair(drive, copy, options)
+        after = verify_sectors(drive, copy, report, options.only)
+        self.assertTrue(after.covers(copy))
+        return copy, report, after
+
+    def test_force_without_a_scan(self):
+        for geo in (HD144, DD720):
+            lba = BY_NAME["FILE3.DAT"].lbas[4]
+            image = make_fat12(geo, FILES)
+            drive = sim({lba: ("soft", 0), lba + 1: ("weak", 0.5)}, image, geo)
+            copy, report, after = self.force(drive, lba, allow_format=False)
+            track = lba // geo.spt
+            read = {i // geo.spt for i in copy.having(OK, WEAK, BAD)}
+            self.assertLessEqual({0, 1, track}, read)
+            self.assertLess(len(read), 6)
+            self.assertEqual(copy.label, "Partial scan")
+            self.assertEqual((report.lost, report.defects, drive.formatted), ([lba], [], []))
+            self.assertEqual({i // geo.spt for i in drive.writes}, {track})
+            expected = bytearray(image)
+            expected[lba * SECTOR:(lba + 1) * SECTOR] = bytes(SECTOR)
+            self.assertEqual(bytes(drive.image), bytes(expected))
+            self.assertEqual(after.having(BAD, WEAK), [])
+            self.assertEqual(len(after.having(OK)), len(read) * geo.spt)
+
+    def test_force_without_a_scan_on_good_sectors(self):
+        drive = sim()
+        _, report, _ = self.force(drive, FREE, FREE + 1)
+        self.assertEqual((report.rewritten, report.revived), ([FREE, FREE + 1], []))
+        self.assertEqual(drive.formatted, [FREE // 18])
+        self.assertEqual(bytes(drive.image), IMAGE)
+
+    def test_force_without_a_scan_in_the_system_area(self):
+        """What is known about a disk without reading all of it: the other FAT and where the folders are."""
+        many = {f"DIR\\F{i:02}.TXT": b"%d" % i for i in range(40)}
+        image = make_fat12(HD144, {"BIG.DAT": bytes(300_000), **many})
+        folder = next(f for f in Fat12(image, HD144).files if f.is_dir).lbas
+        drive = sim({3: ("soft", 0)}, image)
+        self.force(drive, 3)
+        self.assertEqual(bytes(drive.image), image)
+        drive = sim({folder[1]: ("soft", 0)}, image)
+        self.force(drive, folder[1])
+        self.assertEqual(len(contents(scan_disk(drive, HD144))), 1 + 40 - 16)
+
+    def test_force_without_a_scan_then_again(self):
+        """The result serves as the scan for the next attempt, also after the disk was mounted."""
+        drive = sim({FREE: ("soft", 0), 2500: ("soft", 0)})
+        _, _, after = self.force(drive, FREE)
+        mount_on_mac(drive.image, HD144, 1)
+        truth = bytes(drive.image)
+        _, report, after = self.force(drive, 2500, scan=after)
+        self.assertEqual((report.revived, bytes(drive.image)), ([2500], truth))
+        self.assertEqual(after.status[FREE], OK)
+        self.assertIn(".fseventsd\\00000001", contents(after))
+        with self.assertRaises(DiskChanged):
+            renew(sim(image=make_fat12(HD144, {"OTHER.DAT": bytes(range(256)) * 999})), after, Options())
+
+    def test_force_without_a_scan_on_an_unreadable_disk(self):
+        drive = sim({i: ("soft", 0) for i in range(HD144.total)})
+        _, report, _ = self.force(drive, FREE)
+        self.assertEqual((report.revived, report.lost[:1]), ([i for i in HD144.track_lbas(FREE // 18)],
+                                                             [FREE // 18 * 18]))
+
+    def test_greedy_format_without_a_scan(self):
+        """The drive erases everything: at least nothing more may be written over the unread tracks."""
+        drive = sim({FREE: ("soft", 0)})
+        drive.format_wipes_all = True
+        _, report, _ = self.force(drive, FREE)
+        self.assertIn("was not scanned", " ".join(report.notes))
+        self.assertEqual(bytes(drive.image[:36 * SECTOR]), IMAGE[:36 * SECTOR])
+        self.assertEqual(set(drive.image[-18 * SECTOR:]), {0xF6})
+        self.assertTrue(set(report.lost) <= {FREE})
+
+    def test_force_needs_the_tracks_that_it_works_on(self):
+        drive = sim()
+        for options in (Options(force=3, only=frozenset([FREE])), Options(force=3), Options(only=frozenset([FREE]))):
+            with self.assertRaises(DriveError):
+                repair(drive, Scan(HD144), options)
+        self.assertEqual(drive.writes, [])
+
+    def test_part_of_an_image_goes_back(self):
+        drive = sim(image=bytes(len(IMAGE)))
+        write_image(drive, IMAGE, HD144, False, only=[*range(36), 40, *range(1998, 2016)])
+        self.assertEqual(sorted(drive.writes), [*range(36), *range(1998, 2016)])
 
 
 class ImageAndStoreTest(unittest.TestCase):

@@ -22,7 +22,8 @@ system pyta raz, przy pierwszym otwarciu dyskietki, a zgoda działa do zamknięc
 
 **Co sprawdzono:** wersję 1.0.0 ze stacją USB Sony w Windows 11, a na Macu z taką stacją samo skanowanie. Naprawę
 i formatowanie na Macu sprawdzono dotąd na symulowanej dyskietce i na RAM-dysku. Stacja wewnętrzna w Windows (od
-wersji 1.0.1) powinna działać, ale nikt jej jeszcze nie wypróbował.
+wersji 1.0.1) powinna działać, ale nikt jej jeszcze nie wypróbował. Tryb siłowy bez skanu i nowe rozpoznawanie
+podmienionej dyskietki (od wersji 1.0.3) sprawdzono tylko na symulowanych dyskietkach i w emulatorze.
 
 ## Windows 95, 98 i Me
 
@@ -30,15 +31,19 @@ wersji 1.0.1) powinna działać, ale nikt jej jeszcze nie wypróbował.
 bibliotek. Ma te same funkcje i daje te same wyniki, bo używa tego samego silnika. Jest przygotowany na
 ekrany od 640×480, także z 256 kolorami.
 
-**Nikt go jeszcze nie uruchomił na prawdziwym komputerze z Windows 95 ani 98.** Dotąd sprawdzono go w Windows 11: na
-symulowanej dyskietce, z symulowanym BIOS-em i z listą funkcji, które ma Windows 95. Zacznij od demo, a potem zeskanuj
-niepotrzebną dyskietkę. Jeśli coś pójdzie nie tak, zgłoś to razem z treścią zakładki „Dziennik”.
+**Nikt go jeszcze nie uruchomił na prawdziwym komputerze z Windows 95 ani 98.** Sprawdzono go w Windows 98 SE
+w emulatorze 86Box, na uszkodzonych dyskietkach 1,44 MB w stacji wewnętrznej: skanowanie, naprawę, tryb siłowy
+i formatowanie. Stacji USB oraz Windows 95 i Me nikt nie wypróbował. Zacznij od demo, a potem zeskanuj niepotrzebną
+dyskietkę. Jeśli coś pójdzie nie tak, zgłoś to razem z treścią zakładki „Dziennik”.
 
 - Przed uruchomieniem skopiuj program na dysk twardy. Skany trafiają do folderu `History` obok niego, po ok. 1,5 MB
   każdy. Jeśli nie da się tam zapisywać, trafią do `C:\SloppyDoctor`.
 - Skany możesz przenosić między tą wersją a wersją dla nowych systemów, w obie strony.
-- Stacja wewnętrzna powinna działać w całości. Stacja USB może zadziałać, jeśli ma sterownik dla tego systemu, ale
-  wtedy program nie odczyta dyskietki, której system nie rozpoznaje.
+- W stacji wewnętrznej program odczyta też dyskietkę, której system nie rozpoznaje, jeśli czytelny jest jej pierwszy
+  sektor. Stacja USB może zadziałać, jeśli ma sterownik dla tego systemu, ale wtedy takiej dyskietki nie odczyta.
+- Jeśli pierwszy sektor dyskietki jest nieczytelny, Windows 98 nie pozwala czytać także pozostałych, więc cała
+  dyskietka wygląda na złą. Jeśli może na niej być coś potrzebnego, nie formatuj jej, tylko najpierw spróbuj ją
+  zeskanować w nowszym Windowsie albo na Macu.
 - W nowych wersjach Windows ten program obsługuje tylko demo i pliki IMG.
 
 ## Kolejność pracy
@@ -52,7 +57,7 @@ niepotrzebną dyskietkę. Jeśli coś pójdzie nie tak, zgłoś to razem z treś
      i odtwarza jej treść.
    - **Tryb siłowy** jest dla sektorów, które przyjmują zapis, ale nie trzymają danych. Formatuje i nadpisuje ich
      ścieżkę różnymi wzorami, po 24 zapisy w serii, aż ożyją. Reszta ścieżki wraca z kopii, ale dawna treść
-     nieodczytanych sektorów przepada.
+     nieodczytanych sektorów przepada. Działa też [bez skanu](#tryb-siłowy-bez-skanu).
 4. Po naprawie program sprawdza dyskietkę i otwiera porównanie.
 
 Ważne dane najpierw uratuj (krok 2) i zapisz przez „IMG i pliki → Wyodrębnij pliki”, a dopiero potem naprawiaj.
@@ -82,6 +87,16 @@ tryb siłowy wielokrotnie męczy całą ścieżkę. Jedna seria trwa ok. 8 sekun
 | 4 | Jeśli wszystko się trzyma, oddaje właściwą treść i czyta to samo jeszcze po 5 razy | Trzymać ma się też prawdziwa treść, nie tylko wzór |
 
 Jeśli sektor nie przejdzie kroku 3 albo 4, zaczyna się następna seria. Ich największą liczbę ustawiasz sam.
+
+### Tryb siłowy bez skanu
+
+Jeśli wiesz, które miejsce jest złe, nie musisz skanować całej dyskietki. Wybierz typ dyskietki, zaznacz sektory na
+pustej mapie i naciśnij „Tryb siłowy”. Program najpierw odczyta ich ścieżki oraz początek dyskietki i zapisze kopię,
+więc treść stracą tylko sektory, których nie da się odczytać.
+
+Bez skanu ścieżki nie są formatowane, chyba że zaznaczysz „Sformatuj też te ścieżki” (niedostępne na macOS).
+Niektóre stacje mogą przy formatowaniu skasować też inne ścieżki, a wtedy nie byłoby kopii, z której można je
+odtworzyć.
 
 ### Wzory
 
@@ -137,6 +152,9 @@ Menu **IMG i pliki** obsługuje surowe obrazy sektorów (`.img`, `.ima`), takie 
 - **Otwórz IMG** pokazuje obraz tak jak zeskanowaną dyskietkę, więc możesz obejrzeć i wyodrębnić pliki.
 - **Zapisz ten skan jako IMG** zapisuje skan z ekranu, np. po „Ratuj dane”.
 
+Program zachowuje też kopie z niepełnych skanów, np. z trybu siłowego bez skanu. Dopóki taki obraz leży obok swojego
+pliku `.json`, „Nagraj IMG na dyskietkę” zapisuje tylko odczytane ścieżki, a reszty dyskietki nie rusza.
+
 Surowy obraz nie ma nagłówka, więc plik musi mieć dokładnie 1 474 560, 737 280 albo 1 228 800 bajtów.
 
 ## Co warto wiedzieć
@@ -146,6 +164,10 @@ Surowy obraz nie ma nagłówka, więc plik musi mieć dokładnie 1 474 560, 737 
 - Naprawa przywraca nośnik, a nie treść, której stacja ani razu nie odczytała. Wyjątki to tablica FAT (ma drugą
   kopię) i sektor startowy.
 - Sektory z nieodzyskaną treścią pozostają domyślnie nietknięte, bo inny sprzęt może je jeszcze odczytać.
+- Przed zapisem program sprawdza, czy w stacji jest ta sama dyskietka, którą skanowano. Porównuje Twoje pliki, a nie
+  miejsca, które system zmienia sam (macOS robi to przy każdym podłączeniu dyskietki). Jeśli zmieniły się tylko one,
+  program odczytuje je ponownie i przed naprawą uzupełnia kopię. Przy mocno uszkodzonej dyskietce może nie mieć
+  pewności. Wtedy niczego nie zapisuje i prosi o ponowny skan.
 - Jeśli tryb siłowy nie pomaga, w tym miejscu jest zwykle brud albo rysa. Wyczyść głowicę i spróbuj jeszcze raz.
 - Kopie i skany są w folderze `SloppyDoctor` w katalogu użytkownika (w Windows 95/98/Me w folderze `History` obok
   programu): `.img` to zwykły obraz dyskietki, `.json` opisuje jej sektory.

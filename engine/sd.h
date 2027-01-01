@@ -121,6 +121,7 @@ struct Drive {
     Geo largest;
     int no_format;                  /* cannot create tracks (macOS): formatting writes every sector anew */
     int fixed_format;               /* reads only the format that the system recognized */
+    int needs_boot;                 /* reads nothing at all when the first sector is damaged (Windows 9x) */
 };
 
 typedef struct {
@@ -210,14 +211,15 @@ int detect_format(Geo *geo);        /* 0 when nothing can be read */
 Scan *blank_scan(Geo geo, const char *source);
 Scan *scan_disk(Geo geo, int retries, const char *label, int passes, const Scan *base,
                 const BYTE *tracks);
-void check_same_disk(const Scan *s);
+int check_same_disk(const Scan *s);     /* 1 when the system has changed the disk since the scan */
+Scan *renew(const Scan *s, const Options *options, int retries);    /* NULL when `s` is up to date */
 int rescue(Scan *s, int passes);
 void make_plan(const Scan *s, Plan *plan);
 void plan_free(Plan *plan);
 Report *repair(const Scan *s, const Options *options);
 Scan *verify(const Scan *before, const Report *report, int retries, int passes);
 Scan *verify_sectors(const Scan *before, const Report *report, const BYTE *sectors, int retries);
-int write_image(BYTE *image, Geo geo, int format_first);
+int write_image(BYTE *image, Geo geo, int format_first, const BYTE *only);
 Scan *low_format(const Scan *s, int retries, int refresh);
 void format_pool(const Scan *s, const BYTE *pool, DWORD serial, Layout *layout, BYTE *dropped);
 Scan *verify_format(const Scan *before, const Layout *layout, int retries);

@@ -166,18 +166,24 @@ void looks(const Scan *s, const Fat *vol, BYTE *state)
     }
 }
 
+static int count_in_file(const Fat *vol, const File *file, const BYTE *values, int value)
+{
+    int k, n, count = 0;
+    for (k = 0; k < file->clusters; k++)
+        for (n = 0; n < vol->spc; n++) count += values[fat_first(vol, file->cluster[k]) + n] == value;
+    return count;
+}
+
 void describe_file(const Scan *s, const Fat *vol, const File *file, char *out, int size)
 {
-    int k, n, bad = 0, lost = 0;
+    int bad, unread, lost;
     out[0] = 0;
     if (!file) { put(out, size, T("none")); return; }
-    for (k = 0; k < file->clusters; k++)
-        for (n = 0; n < vol->spc; n++) {
-            int lba = fat_first(vol, file->cluster[k]) + n;
-            bad += s->status[lba] == BAD || s->status[lba] == UNREAD;
-            lost += s->lost[lba];
-        }
+    bad = count_in_file(vol, file, s->status, BAD);
+    unread = count_in_file(vol, file, s->status, UNREAD);
+    lost = count_in_file(vol, file, s->lost, 1);
     if (bad) add(out, size, T("unreadable sectors: {0}"), N(bad));
+    if (unread) { if (out[0]) add(out, size, ", "); add(out, size, T("sectors not read: {0}"), N(unread)); }
     if (lost) { if (out[0]) add(out, size, ", "); add(out, size, T("lost sectors: {0}"), N(lost)); }
     if (file->broken) { if (out[0]) add(out, size, ", "); add(out, size, T("broken FAT chain")); }
     if (!out[0]) put(out, size, "OK");
@@ -409,31 +415,184 @@ static int telling(const Scan *s, int lba)      /* a sector with distinctive con
     return 0;
 }
 
-/* Prevents writing the data of one disk to another. */
-/* Prevents writing the data of one disk to another. */
-void check_same_disk(const Scan *s)
+/* The FAT and all folders: every change of files shows here. */
+static int is_index(const Fat *v, int lba) { return v->in_dir[lba] || (lba >= v->fat_start && lba < v->data_start); }
+
+/* Whether the system may change the sector by itself. Mounting a disk is enough for that: macOS writes
+   files such as .fseventsd, which also changes the FAT and the root directory. */
+static int unstable(const Fat *v, int lba)
+{
+    static const char *OWN[3] = {"System Volume Information", "$RECYCLE.BIN", "RECYCLED"};
+    const char *path;
+    int i;
+    if (!v || lba < v->fat_start) return 0;
+    if (is_index(v, lba) || v->owner[lba] < 0) return 1;
+    path = v->file[v->owner[lba]].path;
+    for (i = 0; i < 3; i++)
+        if (!strncmp(path, OWN[i], strlen(OWN[i]))) return 1;
+    return path[0] == '.' || strstr(path, "\\.") != NULL;
+}
+
+/* In the boot sector Windows changes the name of the system and a flag when it mounts a disk. */
+static int same_sector(int lba, const BYTE *a, const BYTE *b)
+{
+    return lba ? same(a, b) : !memcmp(a, b, 3) && !memcmp(a + 11, b + 11, 26) && !memcmp(a + 38, b + 38, SECTOR - 38);
+}
+
+static int known(const Scan *s, int lba) { return s->status[lba] == OK || s->status[lba] == WEAK; }
+
+/* The same answer as for a blank disk can hide a good one, and formatting a track would ruin it. */
+static void refuse_hidden_disk(const Scan *s)
+{
+    if (job.drive->needs_boot && !scan_count(s, OK) && !scan_count(s, WEAK))
+        fatal(E_DRIVE, T("Windows cannot read any sector of this disk, so nothing was written. When the first sector is "
+                         "damaged, Windows 95, 98 and Me refuse to read the rest, even if it is fine. Try to scan the "
+                         "disk on a newer Windows or on a Mac."));
+}
+
+/* Prevents writing the data of one disk to another. Returns 1 when this is the same disk, but the
+   system has changed something on it since the scan: then renew() brings the copy up to date. */
+int check_same_disk(const Scan *s)
 {
     static short pool[MAX_SECTORS];
-    BYTE data[SECTOR], done[MAX_SECTORS];
-    int picks[8], n = 0, count = 0, varied = 0, matched = 0, i, step;
-    for (i = 0; i < TOTAL(s->geo); i++) varied |= s->status[i] == OK && telling(s, i);
-    for (i = 0; i < TOTAL(s->geo); i++)
-        if (s->status[i] == OK && (!varied || telling(s, i))) {
-            pool[count++] = (short)i;
-            if (i == 0 || i == 1 || i == s->geo.spt + 1) picks[n++] = i;
-        }
-    step = count / 4 > 1 ? count / 4 : 1;
-    for (i = 0; i < 5 && i * step < count; i++) picks[n++] = pool[i * step];
-    memset(done, 0, sizeof done);
-    for (i = 0; i < n; i++) {
-        if (done[picks[i]]++ || read_at(picks[i], 1, data)) continue;
-        if (!same(data, s->data + picks[i] * SECTOR))
-            fatal(E_CHANGED, T("The disk in the drive is not the one that was scanned, or its contents have "
-                               "changed since the scan. Scan it again."));
-        matched++;
+    static BYTE data[MAX_SPT * SECTOR];
+    int spt = s->geo.spt, total = TOTAL(s->geo), count = 0, matched = 0, changed = 0, other = 0, kind, i, k;
+    int solid = 0;                                  /* matches outside the boot sector */
+    Fat *v;
+    if (!scan_count(s, OK) && !scan_count(s, WEAK)) {
+        if (scan_complete(s) && any_readable(s->geo))
+            fatal(E_CHANGED, T("The disk in the drive is not the one that was scanned: that one had no readable "
+                               "sectors. Scan it again."));
+        return 0;
     }
+    v = scan_volume(s);
+    /* The user's own files tell disks apart best. Without them any distinctive contents will do, and
+       on a disk without any, whatever it holds. */
+    for (kind = 0; kind < 3 && !matched && !other && !(kind == 2 && count); kind++) {
+        int step, from, tries = 0;
+        for (count = 0, i = 0; i < total; i++)
+            if (known(s, i) && (kind == 2 || (telling(s, i) && (kind || !unstable(v, i))))) pool[count++] = (short)i;
+        step = max(1, count / 6);
+        for (from = 0; from < step; from++)         /* the next ones only when the first are unreadable */
+            for (i = from; i < count && matched < 6 && tries < 16 && !other; i += step, tries++) {
+                if (read_at(pool[i], 1, data)) continue;
+                if (same_sector(pool[i], data, s->data + pool[i] * SECTOR)) { matched++; solid += pool[i] > 0; }
+                else if (unstable(v, pool[i])) changed = 1;
+                else other = 1;
+            }
+    }
+    /* When a folder is unreadable, nobody knows whose the contents are, and disks from one box can have
+       the same boot sector. The system changes only a few places, so the others have to agree. */
+    if (v && matched && !solid && !other) {
+        for (count = 0, i = v->data_start; i < total; i++)
+            if (known(s, i) && telling(s, i) && !is_index(v, i) && v->owner[i] < 0) pool[count++] = (short)i;
+        for (i = 0, k = 0; i < count && k < 6 && !solid; i += max(1, count / 6))
+            if (!read_at(pool[i], 1, data)) { k++; solid = same_sector(pool[i], data, s->data + pool[i] * SECTOR); }
+        other = k == 6 && !solid;
+    }
+    for (i = 0; v && matched && !changed && !other && i < total; i += spt) {
+        int whole, needed = 0;
+        for (k = i; k < i + spt; k++) needed |= is_index(v, k);
+        if (!needed) continue;
+        whole = !read_at(i, spt, data);
+        for (k = i; k < i + spt; k++)
+            if (unstable(v, k) && known(s, k) && (whole || !read_at(k, 1, data + (k - i) * SECTOR)))
+                changed |= !same(data + (k - i) * SECTOR, s->data + k * SECTOR);
+    }
+    fat_close(v);
+    if (other)
+        fatal(E_CHANGED, T("The disk in the drive is not the one that was scanned, or its contents have "
+                           "changed since the scan. Scan it again."));
     if (!matched) fatal(E_CHANGED, T("Cannot confirm that this is the same disk: none of the check sectors is "
                                      "readable."));
+    return changed;
+}
+
+/* The same for work that relies on the whole copy. */
+static void confirm_same_disk(const Scan *s)
+{
+    if (check_same_disk(s))
+        fatal(E_CHANGED, T("The disk in the drive is not the one that was scanned, or its contents have "
+                           "changed since the scan. Scan it again."));
+}
+
+/* Whether the cluster was given to another file, or freed, after the old scan. */
+static int reassigned(const Fat *old, const Fat *now, int lba)
+{
+    int c = old && now ? fat_cluster_of(old, lba) : 0;
+    return c && fat_entry(old, c) != fat_entry(now, c);
+}
+
+/* After reading `tracks` again: what was known before and cannot be read now stays known, unless the
+   system may have put something else there. */
+static void carry_over(const Scan *before, const Fat *old, Scan *fresh, const BYTE *tracks)
+{
+    Fat *now = NULL;
+    int pass, i, k, n, other = 0;
+    for (pass = 0; pass < 2; pass++) {              /* the FAT first: it tells who owns the other sectors */
+        for (i = 0; i < TOTAL(fresh->geo) && !other; i++) {
+            const BYTE *was = before->data + i * SECTOR;
+            BYTE *data = fresh->data + i * SECTOR;
+            int loose = unstable(old, i) || reassigned(old, now, i), keep = !loose;
+            k = old ? fat_index(old, i) : -1;
+            if (!tracks[i / fresh->geo.spt] || fresh->status[i] == UNREAD || (k >= 0) == pass) continue;
+            if (k >= 0) {                           /* the other copy of the FAT is more up to date */
+                for (keep = 1, n = 0; n < old->nfats; n++) keep &= !known(fresh, old->fat_start + n * old->spf + k);
+            } else if (old && old->in_dir[i]) keep = !reassigned(old, now, i);
+            if (known(fresh, i)) {
+                other = known(before, i) && !loose && !same_sector(i, was, data);
+                if (before->status[i] == WEAK || before->status[i] == BAD) fresh->status[i] = WEAK;
+            } else if (known(before, i) && keep) {
+                memcpy(data, was, SECTOR);
+                fresh->status[i] = WEAK;
+            }
+            if (!same(was, data)) fresh->lost[i] = 0;
+        }
+        if (!pass) now = scan_volume(fresh);
+    }
+    fat_close(now);
+    if (other)
+        fatal(E_CHANGED, T("The disk in the drive is not the one that was scanned, or its contents have "
+                           "changed since the scan. Scan it again."));
+}
+
+/* Prepares a copy of the disk that can be safely written back to it. Reads again what the system has
+   changed since the scan. Force mode works also without a full scan: then its tracks, cylinder 0 and
+   all folders are read now. Returns NULL when the scan is good as it is. */
+Scan *renew(const Scan *s, const Options *o, int retries)
+{
+    BYTE done[MAX_TRACKS], tracks[MAX_TRACKS];
+    const char *label = scan_complete(s) ? "Updated scan" : "Partial scan";
+    int spt = s->geo.spt, changed, round, i, n = 1;
+    Scan *copy, *next;
+    Fat *old, *v;
+    lock_drive();
+    changed = check_same_disk(s);
+    if (!changed && scan_complete(s)) return NULL;
+    old = scan_volume(s);
+    copy = scan_copy(s, label);
+    memset(done, 0, sizeof done);
+    for (round = 0; (n || round < 2) && !cancelled(); round++) {
+        v = scan_volume(copy);
+        memset(tracks, 0, sizeof tracks);
+        for (n = 0, i = 0; i < TOTAL(s->geo); i++) {
+            int wanted = i < s->geo.heads * spt || (v && is_index(v, i));
+            if (done[i / spt] || (!changed && copy->status[i] != UNREAD)) continue;
+            if (round)                              /* the system area is known by now */
+                wanted |= reassigned(old, v, i) || (o->only ? o->only[i] : copy->status[i] == BAD || copy->status[i] == WEAK);
+            if (wanted) { tracks[i / spt] = 1; n++; }
+        }
+        fat_close(v);
+        if (!n) continue;
+        for (i = 0; i < MAX_TRACKS; i++) done[i] |= tracks[i];
+        next = scan_disk(s->geo, retries, label, 1, copy, tracks);
+        carry_over(copy, old, next, tracks);
+        scan_free(copy);
+        copy = next;
+    }
+    fat_close(old);
+    if (!cancelled()) refuse_hidden_disk(copy);
+    return copy;
 }
 
 /* More attempts to read the bad sectors. Writes nothing to the disk. */
@@ -551,20 +710,20 @@ static int matches(int lba)
 /* Writes sectors, moves the head away and reads them back. Leaves in `lbas` those that failed. */
 static int write_verified(short *lbas, int n)
 {
-    static BYTE written[MAX_SECTORS];
+    static BYTE good[MAX_SECTORS];
     int tries, i, k;
     for (tries = 0; tries < 2 && n; tries++) {
         int first = -1, left = 0;
         for (i = 0; i < n; i++) {
-            written[lbas[i]] = !write_at(lbas[i], 1, content(lbas[i]));
-            if (written[lbas[i]] && first < 0) first = lbas[i];
+            good[lbas[i]] = !write_at(lbas[i], 1, content(lbas[i]));
+            if (good[lbas[i]] && first < 0) first = lbas[i];
         }
         if (first >= 0) move_head(R.geo, first, tries, NULL);
-        for (i = 0; i < n; i++) {           /* three reads: a ruined surface can return correct data once */
-            int good = written[lbas[i]];
-            for (k = 0; good && k < 3; k++) good = matches(lbas[i]);
-            if (!good) lbas[left++] = lbas[i];
-        }
+        for (k = 0; k < 3; k++)             /* three reads: a ruined surface can return correct data once */
+            for (i = 0; i < n; i++)
+                if (good[lbas[i]]) good[lbas[i]] = (BYTE)matches(lbas[i]);
+        for (i = 0; i < n; i++)
+            if (!good[lbas[i]]) lbas[left++] = lbas[i];
         n = left;
     }
     return n;
@@ -616,15 +775,20 @@ static void restore_everything(void)
     short left[MAX_SPT];
     int track, i, n;
     R.can_format = 0;
-    note(T("Formatting one track on this drive also erases others. The whole disk was rewritten from the "
-           "saved copy, and further formatting was turned off."));
+    if (scan_complete(R.scan))
+        note(T("Formatting one track on this drive also erases others. The whole disk was rewritten from the "
+               "saved copy, and further formatting was turned off."));
+    else
+        note(T("Formatting one track on this drive also erases others. Only the tracks that had been read were "
+               "restored, because the disk was not scanned. Further formatting was turned off."));
     for (track = 0; track < TRACKS(R.geo); track++) {
+        if (memchr(R.scan->status + track * R.geo.spt, UNREAD, R.geo.spt)) continue;
         show(track, TRACKS(R.geo), T("Restoring the whole disk from the saved copy"), 0, 0);
         n = write_track(track, 1, left);
         for (i = 0; i < n; i++) R.failed[left[i]] = 1;
     }
     for (i = 0; i < TOTAL(R.geo); i++)
-        if (unknown(i) && !R.failed[i]) R.report->lost[i] = 1;
+        if (unknown(i) && R.scan->status[i] != UNREAD && !R.failed[i]) R.report->lost[i] = 1;
 }
 
 /* Formats a track and restores its contents. Returns the number of sectors that are still bad. */
@@ -661,26 +825,34 @@ static int format_track(int track, short *left)
 
 /* ---- force mode */
 
+/* Reads each of the sectors of a track several times, one round after another: reading the same sector
+   twice in a row takes longer, because the system has to forget it first (see win9x/vwin32.c). */
+static int bad_among(const short *lbas, int count, const BYTE *want, int first, int reads, short *bad)
+{
+    BYTE data[SECTOR], failed[MAX_SPT];
+    int n = 0, i, k;
+    memset(failed, 0, sizeof failed);
+    for (k = 0; k < reads; k++)
+        for (i = 0; i < count; i++)
+            if (!failed[i] && (read_at(lbas[i], 1, data) || !same(data, want + (lbas[i] - first) * SECTOR))) failed[i] = 1;
+    for (i = 0; i < count; i++)
+        if (failed[i]) bad[n++] = lbas[i];
+    return n;
+}
+
 /* Bad sectors of a track. Suspects first, because a bad sector takes long to read. */
 static int bad_on_track(int track, const BYTE *want, const short *suspect, int suspects, int reads, short *bad)
 {
     static BYTE data[MAX_SPT * SECTOR];
-    int spt = R.geo.spt, first = track * spt, n = 0, i, k;
-    for (i = 0; i < suspects; i++) {
-        for (k = 0; k < reads; k++)
-            if (read_at(suspect[i], 1, data) || !same(data, want + (suspect[i] - first) * SECTOR)) break;
-        if (k < reads) bad[n++] = suspect[i];
-    }
+    short all[MAX_SPT];
+    int spt = R.geo.spt, first = track * spt, n, i, k;
+    n = bad_among(suspect, suspects, want, first, reads, bad);
     if (n) return n;
     for (k = 0; k < reads; k++)
         if (read_at(first, spt, data) || memcmp(data, want, spt * SECTOR)) break;
     if (k == reads) return 0;
-    for (i = 0; i < spt; i++) {
-        for (k = 0; k < reads; k++)
-            if (read_at(first + i, 1, data) || !same(data, want + i * SECTOR)) break;
-        if (k < reads) bad[n++] = (short)(first + i);
-    }
-    return n;
+    for (i = 0; i < spt; i++) all[i] = (short)(first + i);
+    return bad_among(all, spt, want, first, reads, bad);
 }
 
 static void write_plain(int lba, const BYTE *data, int count)
@@ -754,15 +926,19 @@ static int bombard(int track, const short *suspect, int suspects, int at, int tr
     return bad;
 }
 
-/* Force mode: the contents of bad sectors are not protected. */
+/* Force mode: the contents of bad sectors are not protected. The user may also pick good ones. */
+static int to_force(int lba)
+{
+    return R.opt->only ? R.opt->only[lba] : R.scan->status[lba] == BAD || R.scan->status[lba] == WEAK;
+}
+
 static void run_force(void)
 {
     BYTE target[MAX_TRACKS];
     int track, tracks = 0, at = 0, spt = R.geo.spt, i, n;
     memset(target, 0, sizeof target);
     for (i = 0; i < TOTAL(R.geo); i++)
-        if ((R.scan->status[i] == BAD || R.scan->status[i] == WEAK) && (!R.opt->only || R.opt->only[i]))
-            target[i / spt] = 1;
+        if (to_force(i)) target[i / spt] = 1;
     for (track = 0; track < TRACKS(R.geo); track++) tracks += target[track];
     for (track = 0; track < TRACKS(R.geo); track++) {
         short suspect[MAX_SPT], left[MAX_SPT];
@@ -771,11 +947,12 @@ static void run_force(void)
         if (!target[track]) continue;
         if (cancelled()) break;
         for (i = track * spt; i < (track + 1) * spt; i++)
-            if (R.scan->status[i] == BAD || R.scan->status[i] == WEAK) suspect[suspects++] = (short)i;
+            if (to_force(i) || R.scan->status[i] == BAD || R.scan->status[i] == WEAK) suspect[suspects++] = (short)i;
         n = bombard(track, suspect, suspects, at++, tracks, left);
         memset(still, 0, sizeof still);
         for (i = 0; i < n; i++) { still[left[i] % spt] = 1; R.failed[left[i]] = 1; }
-        for (i = 0; i < suspects; i++) R.report->revived[suspect[i]] = !still[suspect[i] % spt];
+        for (i = 0; i < suspects; i++)
+            (R.scan->status[suspect[i]] == OK ? R.report->rewritten : R.report->revived)[suspect[i]] = !still[suspect[i] % spt];
         for (i = track * spt; i < (track + 1) * spt; i++)
             if (unknown(i) && !still[i % spt]) R.report->lost[i] = 1;
     }
@@ -973,15 +1150,32 @@ static Report *finish(void)
     return r;
 }
 
+/* Force mode needs only the tracks that it works on: see renew(). */
+static int covers(const Scan *s, const Options *o)
+{
+    int i, spt = s->geo.spt;
+    if (scan_complete(s)) return 1;
+    if (!o->force || !o->only) return 0;
+    for (i = 0; i < TOTAL(s->geo); i++)
+        if (o->only[i] && memchr(s->status + i / spt * spt, UNREAD, spt)) return 0;
+    return 1;
+}
+
 /* Repairs a disk. The caller must save the scan to a file first (a copy of the data). */
 Report *repair(const Scan *s, const Options *options)
 {
-    if (!scan_complete(s)) fatal(E_DRIVE, T("The scan is incomplete. Scan the whole disk before repairing it."));
+    int i;
+    if (!covers(s, options)) fatal(E_DRIVE, T("The scan is incomplete. Scan the whole disk before repairing it."));
+    refuse_hidden_disk(s);
     lock_drive();
-    check_same_disk(s);
+    confirm_same_disk(s);
     begin(s, options);
     if (options->force) run_force();
     else run_repair();
+    /* A worn sector that failed the check may still be read later, and then it must not pass for the
+       original contents. */
+    for (i = 0; i < TOTAL(s->geo); i++)
+        if (R.failed[i] && unknown(i) && !R.report->retired[i]) R.report->lost[i] = 1;
     return finish();
 }
 
@@ -1083,8 +1277,9 @@ static int format_all(Geo geo, long whole, long share, int name_side)
     return 0;
 }
 
-/* Writes a whole image to a disk. Returns the number of sectors that could not be written. */
-int write_image(BYTE *image, Geo geo, int format_first)
+/* Writes a whole image to a disk, or with `only` just the tracks that have all their sectors in it.
+   Returns the number of sectors that could not be written. */
+int write_image(BYTE *image, Geo geo, int format_first, const BYTE *only)
 {
     Scan *blank;
     short left[MAX_SPT];
@@ -1105,6 +1300,7 @@ int write_image(BYTE *image, Geo geo, int format_first)
     memset(blank->status, OK, sizeof blank->status);
     begin(blank, NULL);
     for (track = 0; track < tracks; track++) {
+        if (only && memchr(only + track * geo.spt, 0, geo.spt)) continue;
         if (cancelled()) fatal(E_DRIVE, T("Writing was stopped. The disk holds only part of the data."));
         put(text, sizeof text, T("Writing cylinder {0}"), N(track / geo.heads));
         show(track + (format_first ? tracks : 0), tracks * (format_first ? 2 : 1), text, 0, 0);
@@ -1128,12 +1324,7 @@ Scan *low_format(const Scan *s, int retries, int refresh)
     char text[300];
     const char *stopped = T("Formatting was stopped. The disk has no file system now, so format it again.");
     lock_drive();
-    if (scan_complete(s)) {
-        if (scan_count(s, OK)) check_same_disk(s);
-        else if (any_readable(geo))
-            fatal(E_CHANGED, T("The disk in the drive is not the one that was scanned: that one had no readable "
-                               "sectors. Scan it again."));
-    }
+    if (scan_complete(s)) confirm_same_disk(s);
     e = format_all(geo, whole, 2, 1);
     if (e < 0) fatal(E_DRIVE, stopped);
     if (e) {
@@ -1171,7 +1362,7 @@ void format_pool(const Scan *s, const BYTE *pool, DWORD serial, Layout *layout, 
     chosen[0] = 1;
     if (!pool_layout(geo, chosen, serial, layout, why, sizeof why)) fatal(E_DRIVE, why);
     lock_drive();
-    check_same_disk(s);
+    confirm_same_disk(s);
     begin(s, NULL);
     for (;;) {
         memset(bad, 0, sizeof bad);
@@ -1266,7 +1457,9 @@ static const char *compare_file(const Scan *a, const Fat *va, const File *fa, co
     }
     if (!strcmp(after, "OK")) return fa ? T("file|repaired") : T("new");
     if (!fb) return T("gone");
-    return strcmp(before, after) ? T("incomplete") : T("no improvement");
+    if (strcmp(before, after)) return T("incomplete");
+    return !count_in_file(vb, fb, b->status, BAD) && count_in_file(vb, fb, b->status, UNREAD) ? T("not read") :
+           T("no improvement");
 }
 
 static const File *same_file(const Fat *f, const char *path)
@@ -1311,8 +1504,13 @@ void describe_scan(const Scan *s, const Fat *vol, char *out, int size)
     looks(s, vol, state);
     for (i = 0; i < total; i++) { bad += state[i] == BAD; weak += state[i] == WEAK; }
     if (bad == total) { put(out, size, T("No readable sectors. The disk can be formatted from scratch.")); return; }
-    if (!scan_complete(s)) put(out, size, T("Incomplete scan."));
-    else if (bad) put(out, size, T("Bad sectors: {0}, weak: {1}."), N(bad), N(weak));
+    if (!scan_complete(s)) {
+        put(out, size, T("Incomplete scan."));
+        add(out, size, " ");
+        add(out, size, T("Bad sectors: {0}, weak: {1}."), N(bad), N(weak));
+        return;
+    }
+    if (bad) put(out, size, T("Bad sectors: {0}, weak: {1}."), N(bad), N(weak));
     else if (weak) put(out, size, T("Everything was read, but weak sectors: {0}. They are worth refreshing."), N(weak));
     else if (!strcmp(s->label, "IMG file")) put(out, size, T("Opened from an IMG file."));
     else put(out, size, T("The disk reads without errors."));
@@ -1336,11 +1534,15 @@ static void line(char *out, int size, const char *text, int count, int more)
 /* What a repair did, one result per line. */
 void describe_report(const Report *r, const Options *o, char *out, int size)
 {
-    int moved = 0, i, defects = flags(r->defect), lost = flags(r->lost), skipped = flags(r->skipped);
+    int moved = 0, i, defects = flags(r->defect), lost = 0, skipped = flags(r->skipped);
     out[0] = 0;
-    for (i = 0; i < MAX_SECTORS; i++) moved += r->moved[i] >= 0;
+    for (i = 0; i < MAX_SECTORS; i++) {
+        moved += r->moved[i] >= 0;
+        lost += r->lost[i] && !r->defect[i];
+    }
     if (o->force) {
         line(out, size, T("Revived sectors: {0}"), flags(r->revived), 0);
+        if (flags(r->rewritten)) line(out, size, T("Good sectors written again: {0}"), flags(r->rewritten), 0);
         line(out, size, T("Still bad: {0}"), defects, 0);
         if (lost) line(out, size, T("Working, but without their old contents: {0}"), lost, 0);
         if (r->cancelled) line(out, size, T("Stopped before the end."), 0, 0);

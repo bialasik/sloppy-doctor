@@ -7,9 +7,9 @@ from unittest import mock
 
 from sloppydoctor import gui, i18n, store
 from sloppydoctor.drive import DD720, HD144, SECTOR
-from sloppydoctor.engine import BAD, OK, Scan
+from sloppydoctor.engine import BAD, OK, UNREAD, Scan
 from sloppydoctor.gui import DiskMap
-from tests.disks import SimDrive, make_fat12
+from tests.disks import SimDrive, make_fat12, mount_on_mac
 
 
 class Event:
@@ -193,6 +193,112 @@ class AppTest(unittest.TestCase):
             self.press("Repair")
             self.assertEqual((app.demo.writes, app.scan.having(BAD)), (written, [2600]))
         self.assertEqual(bytes(app.demo.image), original)
+
+    def test_repair_after_the_system_has_mounted_the_disk(self):
+        app = self.app
+        app.demo = SimDrive(make_fat12(HD144, {"A.DAT": bytes(range(256)) * 40}), HD144,
+                            {3: ("header", 0.0), 2600: ("data", 0.0), 2700: ("data", 0.0)})
+        app.start_scan()
+        self.wait()
+        for number, (button, start) in enumerate((("Repair", app.start_sector_repair), ("Repair", app.start_repair),
+                                                  ("Format", app.start_format)), 1):
+            mount_on_mac(app.demo.image, HD144, number)
+            truth = bytes(app.demo.image)
+            app.map.mark([2600] if number == 1 else [])
+            app.update_buttons()
+            start()
+            self.press(button)
+            gui.messagebox.showerror.assert_not_called()
+            if button == "Repair":
+                self.assertEqual(bytes(app.demo.image), truth)
+                self.assertEqual(app.scan.having(BAD), [3, 2700] if number == 1 else [])
+            self.assertEqual(app.log_box.get("1.0", "end").count("The system has changed something"), number)
+        self.assertEqual((app.scan.label, app.volume.files), ("After FAT format", []))
+        saved = [store.load(path).label for path in store.history()]
+        self.assertEqual(saved.count("Updated scan"), 3)
+
+    def test_force_mode_without_a_scan(self):
+        app, original = self.app, make_fat12(HD144, {"A.DAT": bytes(range(256)) * 400})
+        app.demo = SimDrive(original, HD144, {100: ("soft", 0.0), 2000: ("soft", 0.0)})
+        self.assertEqual(app.buttons["force"].state(), ("disabled",))
+        app.map._press(Event(*app.map.middle(100)))
+        self.assertEqual((app.map.marked, app.buttons["force"]["text"]), ({100}, "Force mode (1)…"))
+        self.assertEqual((app.buttons["force"].state(), app.buttons["repair"].state()), ((), ("disabled",)))
+        app.start_force()
+        self.press("Bombard")
+        gui.messagebox.showerror.assert_not_called()
+        self.assertEqual((app.scan.label, app.scan.status[100], app.scan.status[2000]),
+                         ("After sector repair", OK, UNREAD))
+        self.assertEqual({i // 18 for i in app.demo.writes}, {100 // 18})
+        self.assertEqual(app.demo.formatted, [])        # not without a copy of the whole disk, unless asked
+        expected = bytearray(original)
+        expected[100 * SECTOR:101 * SECTOR] = bytes(SECTOR)
+        self.assertEqual(app.demo.image, expected)
+        self.assertEqual(len(app.change_table.get_children()), 1)
+
+        # the next sector, with the result of the first one in place of a scan
+        mount_on_mac(app.demo.image, HD144, 1)
+        expected = bytes(app.demo.image)
+        app.map.mark([2000])
+        app.update_buttons()
+        app.start_force()
+        self.press("Bombard")
+        self.assertEqual((bytes(app.demo.image), app.scan.status[2000]), (expected, OK))
+
+        # the saved copies hold only a part of the disk and are never written as a whole one
+        copy = next(p for p in store.history() if store.load(p).label == "Partial scan")
+        self.assertEqual(store.load(copy).source, app.demo.name)
+        gui.filedialog.askopenfilename.return_value = str(copy.with_suffix(".img"))
+        app.demo = SimDrive(b"\x11" * len(original), HD144)
+        app.start_write()
+        self.wait()
+        part = set(store.load(copy).having(OK, BAD))
+        self.assertEqual(set(app.demo.writes), part)
+        self.assertLess(len(part), 200)
+        gui.messagebox.askyesnocancel.assert_not_called()
+        gui.messagebox.showwarning.assert_not_called()
+
+    def test_force_mode_without_a_scan_on_another_disk(self):
+        app = self.app
+        app.demo = SimDrive(make_fat12(DD720, {"A.DAT": b"x" * 9000}), DD720, {1000: ("soft", 0.0)})
+        app.pick("side0")
+        app.start_force()
+        self.press("Bombard")
+        self.assertEqual((app.map.scan.geo, app.map.marked, app.demo.writes), (DD720, set(), []))
+        app.map.mark([1000])
+        app.start_force()
+        self.press("Bombard")
+        self.assertEqual((app.scan.geo, app.scan.status[1000]), (DD720, OK))
+
+        other = make_fat12(DD720, {"B.DAT": bytes(range(256)) * 100})
+        app.demo = SimDrive(other, DD720, {1100: ("soft", 0.0)})
+        for answer in (False, True):
+            gui.messagebox.askyesno.return_value = answer
+            app.map.mark([1100])
+            app.start_force()
+            self.press("Bombard")
+            self.assertEqual(bool(app.demo.writes), answer)
+        self.assertEqual((bytes(app.demo.image), app.scan.status[1100]), (other, OK))
+
+    def test_stop_before_anything_is_written(self):
+        app = self.app
+        app.demo = SimDrive(make_fat12(HD144, {}), HD144, {2000: ("soft", 0.0)}, speed=0.05)
+        app.map.mark([2000])
+        app.start_force()
+        gui.messagebox.reset_mock()
+        app.root.after(150, app.stop)
+        self.press("Bombard")
+        self.assertEqual((app.demo.writes, app.scan, store.history()), ([], None, []))
+        self.assertEqual(app.status["text"], "Stopped. Nothing was written to the disk.")
+        self.assertEqual(gui.messagebox.mock_calls, [])
+
+    def test_empty_map_follows_the_chosen_format(self):
+        app = self.app
+        app.format_box.current(1 + list(gui.FORMATS).index(DD720))
+        app.change_format()
+        self.assertEqual(app.map.scan.geo, DD720)
+        app.reset()
+        self.assertEqual(app.map.scan.geo, HD144)
 
     def test_format_on_a_drive_that_cannot_create_tracks(self):
         app = self.app

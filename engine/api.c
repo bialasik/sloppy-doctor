@@ -10,7 +10,7 @@
 #endif
 
 enum { DETECT, SCAN, RESCUE, SAME_DISK, PLAN, REPAIR, VERIFY, VERIFY_SECTORS, WRITE_IMAGE, LOW_FORMAT, FORMAT_POOL,
-       VERIFY_FORMAT };
+       VERIFY_FORMAT, RENEW };
 
 typedef struct {
     int operation;
@@ -64,7 +64,7 @@ static void work(void *argument)
     case DETECT: r->count = detect_format(&r->geo); break;
     case SCAN: r->result = scan_disk(r->geo, r->retries, r->label, r->passes, r->base, r->base ? r->tracks : NULL); break;
     case RESCUE: r->count = rescue(r->scan, r->passes); break;
-    case SAME_DISK: check_same_disk(r->scan); break;
+    case SAME_DISK: r->count = check_same_disk(r->scan); break;
     case PLAN:
         make_plan(r->scan, &plan);
         memcpy(r->kind, plan.kind, sizeof r->kind);
@@ -73,10 +73,11 @@ static void work(void *argument)
     case REPAIR: r->report = repair(r->scan, &r->options); break;
     case VERIFY: r->result = verify(r->scan, r->report, r->retries, r->passes); break;
     case VERIFY_SECTORS: r->result = verify_sectors(r->scan, r->report, r->sectors, r->retries); break;
-    case WRITE_IMAGE: r->count = write_image(r->image, r->geo, r->count); break;
+    case WRITE_IMAGE: r->count = write_image(r->image, r->geo, r->count, r->sectors); break;
     case LOW_FORMAT: r->result = low_format(r->scan, r->retries, r->count); break;
     case FORMAT_POOL: format_pool(r->scan, r->sectors, r->serial, &r->layout, r->kind); break;
     case VERIFY_FORMAT: r->result = verify_format(r->scan, &r->layout, r->retries); break;
+    case RENEW: r->result = renew(r->scan, &r->options, r->retries); break;
     }
 }
 

@@ -80,10 +80,11 @@ Drive._fields_ = [
     ("set_geometry", CFUNCTYPE(None, c_void_p, Geo)),
     ("now", CFUNCTYPE(c_long, c_void_p)),
     ("close", CFUNCTYPE(None, c_void_p)),
-    ("largest", Geo), ("no_format", c_int), ("fixed_format", c_int)]
+    ("largest", Geo), ("no_format", c_int), ("fixed_format", c_int),
+    ("needs_boot", c_int)]
 
 OPERATIONS = ("detect", "scan", "rescue", "same_disk", "plan", "repair", "verify", "verify_sectors",
-              "write_image", "low_format", "format_pool", "verify_format")
+              "write_image", "low_format", "format_pool", "verify_format", "renew")
 
 
 class Request(ctypes.Structure):
